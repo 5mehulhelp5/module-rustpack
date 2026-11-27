@@ -434,9 +434,13 @@ class ResponseCheckTest extends TestCase
         self::assertSame(13, count(array_unique(ResponseCheck::REASONS)), 'fixed words');
     }
 
-    public function testCostOnAPageOfRealisticSize(): void
+    /**
+     * About 115 KB of markup with 60 script elements: a page of realistic size.
+     *
+     * @return string
+     */
+    private function bigPage(): string
     {
-        // about 115 KB of markup, 60 script elements
         $filler = '';
         for ($i = 0; $i < 52; $i++) {
             $filler .= '<div class="block block-' . $i . '">'
@@ -444,22 +448,40 @@ class ResponseCheckTest extends TestCase
                 . '<script type="text/x-magento-init">{"#el' . $i . '": {"one/widget": {"id": ' . $i . '}}}</script>'
                 . "\n";
         }
-        $big = $this->pageOf(['body+' => $filler]);
-        $times = [];
-        $result = null;
-        for ($i = 0; $i < 201; $i++) {
-            $t0 = hrtime(true);
-            $result = $this->problem($big);
-            $times[] = (hrtime(true) - $t0) / 1e6;
-        }
-        sort($times);
-        $median = $times[100];
-        self::assertNull($result, 'big page: intact');
+        return $this->pageOf(['body+' => $filler]);
+    }
+
+    public function testAPageOfRealisticSize(): void
+    {
+        $big = $this->bigPage();
+        self::assertNull($this->problem($big), 'big page: intact');
         self::assertSame(
             [true, 60],
             [strlen($big) > 110000 && strlen($big) < 125000, count($this->rc->scripts($big)['scripts'])],
             'big page: about 115 KB, 60 scripts'
         );
-        self::assertTrue($median <= 1.0, 'big page: median check time at most 1 ms');
+    }
+
+    /**
+     * Wall-clock bound, so it depends on the machine and its load: left out of the default run.
+     * Run it with RUSTPACK_PERFORMANCE=1 and --group performance (see README).
+     *
+     * @group performance
+     */
+    #[\PHPUnit\Framework\Attributes\Group('performance')]
+    public function testCostOnAPageOfRealisticSize(): void
+    {
+        if (getenv('RUSTPACK_PERFORMANCE') !== '1') {
+            self::markTestSkipped('performance check: set RUSTPACK_PERFORMANCE=1 to run it');
+        }
+        $big = $this->bigPage();
+        $times = [];
+        for ($i = 0; $i < 201; $i++) {
+            $t0 = hrtime(true);
+            $this->problem($big);
+            $times[] = (hrtime(true) - $t0) / 1e6;
+        }
+        sort($times);
+        self::assertTrue($times[100] <= 1.0, 'big page: median check time at most 1 ms');
     }
 }

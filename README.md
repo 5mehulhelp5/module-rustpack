@@ -140,4 +140,11 @@ cd dev/tests/unit && ../../../vendor/bin/phpunit -c phpunit.xml.dist ../../../ap
 cd ../../.. && for f in $(find app/code/Storeframe/Rustpack/Test/Unit -name '*Test.js'); do node "$f"; done
 ```
 
+A wall-clock check of the page check's cost (group `performance`) depends on the machine and its load, so the
+normal run skips it. To run it, from `dev/tests/unit`:
+
+```
+RUSTPACK_PERFORMANCE=1 ../../../vendor/bin/phpunit -c phpunit.xml.dist --group performance ../../../app/code/Storeframe/Rustpack/Test/Unit
+```
+
 Rules for changes: no theme, extension or page names in the code; never change Magento or extension files; every feature has its own setting; any failure must leave the page loading the normal way.
