@@ -86,8 +86,12 @@ class GuardPrerenderTest extends TestCase
      * @param string[] $asked
      * @return ProcessorInterface
      */
-    private function layoutUpdate(bool $page, array &$asked): ProcessorInterface
+    private function layoutUpdate(bool $page, array &$asked, bool $merge = true): ProcessorInterface
     {
+        if (!$merge) {
+            // a layout update of another kind: no pageHandleExists() to ask
+            return $this->createStub(ProcessorInterface::class);
+        }
         $update = $this->createStub(Merge::class);
         $update->method('pageHandleExists')->willReturnCallback(
             static function ($handle) use ($page, &$asked): bool {
@@ -102,7 +106,8 @@ class GuardPrerenderTest extends TestCase
      * One request through the observer.
      *
      * Options: loggedIn, action, page, messages (count of one-time messages that wait), waiting (texts),
-     * addedEarlier, addedLater, layoutThrows, messagesThrow, request.
+     * addedEarlier, addedLater, layoutThrows, merge (false: a layout update that is not Merge), messagesThrow,
+     * request.
      *
      * @param array<string, bool> $flags config path => on
      * @param array<string, string> $headers
@@ -188,13 +193,14 @@ class GuardPrerenderTest extends TestCase
         $asked = [];
         $page = $o['page'] ?? true;
         $layoutThrows = $o['layoutThrows'] ?? false;
+        $merge = $o['merge'] ?? true;
         $layout = $this->createStub(LayoutInterface::class);
         $layout->method('getUpdate')->willReturnCallback(
-            function () use ($page, $layoutThrows, &$asked): ProcessorInterface {
+            function () use ($page, $layoutThrows, $merge, &$asked): ProcessorInterface {
                 if ($layoutThrows) {
                     throw new \RuntimeException('layout not available');
                 }
-                return $this->layoutUpdate($page, $asked);
+                return $this->layoutUpdate($page, $asked, $merge);
             }
         );
 
@@ -518,5 +524,16 @@ class GuardPrerenderTest extends TestCase
     public function testReasonHeaderName(): void
     {
         self::assertSame('X-Rustpack-Prerender', GuardPrerender::HEADER, 'the reason header name');
+    }
+
+    public function testALayoutUpdateThatIsNotMergeCountsAsNoPage(): void
+    {
+        // only Magento's own Merge can say whether the action has a page layout; any other kind: no page
+        $r = $this->guard(self::ON, self::PRERENDER, ['merge' => false]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('no-page')],
+            [$r['flags'], $r['response']],
+            'new: a layout update that is not Merge: refused as no-page'
+        );
     }
 }

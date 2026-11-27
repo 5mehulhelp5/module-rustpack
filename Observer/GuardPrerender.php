@@ -11,13 +11,15 @@ use Magento\Framework\App\Response\Http as HttpResponse;
 use Magento\Framework\Event\Observer;
 use Magento\Framework\Event\ObserverInterface;
 use Magento\Framework\View\LayoutInterface;
+use Magento\Framework\View\Model\Layout\Merge;
 use Storeframe\Rustpack\Model\PrerenderGuard;
 use Storeframe\Rustpack\Model\PrerenderMessages;
 use Storeframe\Rustpack\Model\SelfCheck;
 
 /**
  * Switch rustpack/admin/prerender. A top-level request the browser marks as a prerender runs only
- * when the matched action is GET-only by its declared interfaces, has a page layout of its own,
+ * when the matched action is GET-only by its declared interfaces, has a page layout of its own (a
+ * layout update that is not Magento's own Merge counts as none),
  * the admin is signed in and no one-time message waits in the session (a sticky notice is not
  * one: no page render removes it). Otherwise: empty 409, the action never runs, nothing is
  * consumed, and what this request added to the session's messages is taken back (Model/
@@ -61,7 +63,7 @@ class GuardPrerender implements ObserverInterface
             $action = $observer->getEvent()->getData('controller_action');
             $reason = !$this->authSession->isLoggedIn() ? 'no-session' : $this->guard->refusal(
                 is_object($action) ? array_values(class_implements($action) ?: []) : [],
-                (bool) $this->layout->getUpdate()->pageHandleExists(strtolower((string) $request->getFullActionName())),
+                $this->pageLayout($request),
                 $this->messages->pending()
             );
         } catch (\Throwable $e) {
@@ -74,5 +76,19 @@ class GuardPrerender implements ObserverInterface
             $this->response->setHeader(self::HEADER, $reason, true);
             $this->messages->refuse();
         }
+    }
+
+    /**
+     * Whether the matched action has a page layout of its own. Only Magento's own layout update
+     * (Merge) can say; any other one counts as no page layout.
+     *
+     * @param HttpRequest $request
+     * @return bool
+     */
+    private function pageLayout(HttpRequest $request): bool
+    {
+        $update = $this->layout->getUpdate();
+        return $update instanceof Merge
+            && (bool) $update->pageHandleExists(strtolower((string) $request->getFullActionName()));
     }
 }
