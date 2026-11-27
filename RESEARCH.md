@@ -112,6 +112,36 @@ What would change the answer: one combined package of the safe pieces, measured 
 
 On a slow phone the checkout is usable about 5.5 s sooner, but its first paint comes about 0.8 s later and the layout moves a bit more while loading. The remaining phone time is mostly pictures (about 2 MB) and third-party scripts (about 1 MB), against 0.4 MB of the shop's own JavaScript.
 
+## Learning from real use (profile-guided bundles)
+
+Compilers get faster code by watching how a program really runs and feeding that into the next build: profile-guided optimisation. We tried the same for bundles.
+
+| Step | What it did | Result | Kept? |
+|---|---|---|---|
+| Record real use | Each admin page reported, when closed, which bundled modules ran at load, ran later, or never ran | Counts were exact (9 of 9 pages), and the next page was only 13 ms slower. 27–47% of the modules in a page's bundles never ran during load | No, removed |
+| Split by recorded use | The next deploy kept in a page's bundle only what most real visits used at load; the rest loaded later | Built and tested, never shown to gain anything | No, removed |
+| Retune between deploys | A background job rebuilt only the page types whose recorded use had changed, without a deploy | Built and tested, never shown to gain anything | No, removed |
+| Counts in Redis instead of the database | No database write per page view, one view in ten sampled | Worked, but only fed the two steps above | No, removed |
+
+Why it failed: the modules that never run are already in the browser cache and cost milliseconds to compile. Moving them out of the first bundle saves almost nothing, and loading them later adds a request when they are needed. Reading the code at deploy already gets the bundles right; real use had nothing left to correct. It was also a second moving part (records, retention, a background job) for no measured gain, so it went.
+
+## The big ideas, in plain words
+
+Four ways of thinking about the problem, and what became of each:
+
+| Idea | In plain words | What we tried | What happened |
+|---|---|---|---|
+| **Keep it, do not rebuild it on every request** | Build a page's heavy parts once and reuse them, instead of building them again for every click | A cached product form between loads; prebuilt screen HTML the page adopts; an admin that never reloads | No two forms were ever equal, so nothing could be reused. Prebuilt HTML looked ready sooner but worked only 30–65 ms sooner. The never-reloading admin was 16–28% faster but leaked memory and doubled its forms |
+| **Varnish for the admin** | Serve a ready page from a cache, as Varnish does for the storefront | Same tests as above; the browser's back/forward cache | Admin pages differ per user, per session and per record, and Magento marks them "never store". What did work is the browser preparing the next page just before the click (`prerender`): Back from a form went from 1.5 s to 0.15 s |
+| **Redis for JavaScript** | Keep computed results around so the next page does not compute them again | Recording real use across pages; fetching the next deploy's bundles while the browser is idle; storing identical bundles once | The browser cache already keeps compiled scripts, so most of this was done for us. What stayed is the delivery side: idle prefetch, and one stored copy per identical bundle (disk per release 592 MB → 17.5 MB) |
+| **Work like Alpine.js** | Do less at start: build only what is on screen, bind to HTML that is already there | Closed form sections built when opened; Page Builder when it comes into view; adopting prebuilt HTML | Page Builder when seen stayed (spinner 0.3–0.5 s sooner). Building sections later mostly moved the work and lost fields on an early save. Knockout cannot take over finished HTML without a rewrite. That is the step Hyvä (storefront) and Nebula (admin) take by replacing the stack |
+
+## What this says about Magento
+
+Magento's frontend engineering is better than its reputation. RequireJS gave Magento on-demand modules years before browsers had native modules. Knockout gave it declarative data binding before React and Vue were mainstream. The UI components build screens in the browser from a description the server sends, which is the same idea modern frameworks are built on.
+
+The ideas are right. What makes it slow is how they are delivered: hundreds of small requests discovered one by one, a screen description of up to a megabyte built on every page, and every component created at start whether it is visible or not. Rustpack fixes the delivery and leaves the ideas alone. Replacing the ideas is a rebuild, which is what Hyvä and Nebula do.
+
 ## Light admins
 
 On an admin with few extensions (Magento 2.4.8, 245 scripts on product edit) no screen gained in both runs. Rustpack is for heavy admins; on light ones it is neutral, never incorrect.
