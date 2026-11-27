@@ -1,0 +1,6 @@
+<page>
+    <body>
+        <referenceBlock name="core.block" remove="true"/>
+        <block name="noids.block" template="Vendor_Page::noids.phtml"/>
+    </body>
+</page>

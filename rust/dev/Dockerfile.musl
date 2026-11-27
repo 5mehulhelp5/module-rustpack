@@ -1,0 +1,6 @@
+# Dev-only release-build image (never shipped): the toolchain image plus the two static musl targets.
+# The crate has no C dependency, so rustc's bundled musl C runtime is all the link needs; the aarch64
+# cross linker (gcc-aarch64-linux-gnu) comes from the base image.
+FROM rustpack-rs-dev:1.99
+RUN rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc

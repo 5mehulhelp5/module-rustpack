@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\Deploy\Service\DeployStaticContent">
+        <plugin name="storeframeRustpackBuild" type="Storeframe\Rustpack\Plugin\BuildBundles" sortOrder="1000"/>
+    </type>
+    <type name="Magento\Framework\Console\CommandListInterface">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="storeframe_rustpack_status" xsi:type="object">Storeframe\Rustpack\Console\Command\Status</item>
+                <item name="storeframe_rustpack_build" xsi:type="object">Storeframe\Rustpack\Console\Command\Build</item>
+            </argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustpack\Console\Command\Build">
+        <arguments>
+            <argument name="buildBundles" xsi:type="object">Storeframe\Rustpack\Plugin\BuildBundles\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustpack\Console\Command\Status">
+        <arguments>
+            <argument name="selfCheck" xsi:type="object">Storeframe\Rustpack\Model\SelfCheck\Proxy</argument>
+            <argument name="binary" xsi:type="object">Storeframe\Rustpack\Model\Binary\Proxy</argument>
+            <argument name="errorCounter" xsi:type="object">Storeframe\Rustpack\Model\ErrorCounter\Proxy</argument>
+            <argument name="stepBack" xsi:type="object">Storeframe\Rustpack\Model\StepBack\Proxy</argument>
+            <argument name="storeManager" xsi:type="object">Magento\Store\Model\StoreManagerInterface\Proxy</argument>
+        </arguments>
+    </type>
+</config>

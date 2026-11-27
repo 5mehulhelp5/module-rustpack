@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<config>
+    <system>
+        <section id="vendor_page">
+            <group id="general">
+                <field id="check">
+                    <frontend_model>Vendor\Page\Block\Config\Check</frontend_model>
+                </field>
+                <field id="pref">
+                    <frontend_model>Vendor\Page\Block\Config\PrefInterface</frontend_model>
+                </field>
+            </group>
+            <include path="Vendor_Page::system/more.xml"/>
+        </section>
+        <section id="vendor_plain">
+            <group id="general">
+                <field id="text"/>
+            </group>
+        </section>
+    </system>
+</config>

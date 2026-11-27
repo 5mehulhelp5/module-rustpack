@@ -1,0 +1,5 @@
+<components>
+    <form class="Vendor\Base\Ui\Form" component="Vendor_Base/js/form"/>
+    <input class="Vendor\Base\Ui\Input" component="Vendor_Base/js/input"/>
+    <select class="Vendor\Base\Ui\Select" component="Vendor_Base/js/select"/>
+</components>

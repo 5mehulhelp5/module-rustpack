@@ -1,0 +1,92 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustpack\Plugin;
+
+use Magento\Framework\View\Asset\Repository as AssetRepository;
+use Magento\Framework\View\Element\UiComponentInterface;
+use Magento\Framework\View\Layout\Generic;
+use Magento\Ui\Component\Listing;
+use Psr\Log\LoggerInterface;
+use Storeframe\Rustpack\Model\SelfCheck;
+
+/**
+ * Behaviour feature `grid_data_once` (admin, etc/adminhtml/di.xml). While a page builds a UI
+ * component (Generic::build), a listing whose data source is the stock grid provider gets empty
+ * rows instead of its data provider's rows: that provider clears the page's rows and requests
+ * them again (mui/index/render, which is not built here and keeps its data). Acts only when the
+ * switch is on and the deploy proved this theme's provider file is the stock one, not a mixin
+ * target (manifest `transforms.grid_data_once.applied`).
+ */
+class GridDataOnce
+{
+    public const NAME = 'grid_data_once';
+    public const PROVIDER = 'Magento_Ui/js/grid/provider';
+
+    private int $building = 0;
+
+    public function __construct(
+        private readonly SelfCheck $selfCheck,
+        private readonly AssetRepository $assetRepository,
+        private readonly LoggerInterface $logger
+    ) {
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function aroundBuild(Generic $subject, callable $proceed, UiComponentInterface $component): array
+    {
+        $this->building++;
+        try {
+            return $proceed($component);
+        } finally {
+            $this->building--;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function aroundGetDataSourceData(Listing $subject, callable $proceed): array
+    {
+        if ($this->building > 0 && $this->applies($subject)) {
+            return ['data' => ['items' => [], 'totalRecords' => 0]];
+        }
+        return $proceed();
+    }
+
+    /**
+     * The listing is a plain Listing whose data source the stock provider renders, with no links
+     * that could hand the page's rows to another component, and the feature is active here.
+     */
+    public function applies(Listing $listing): bool
+    {
+        try {
+            $class = get_class($listing);
+            if ($class !== Listing::class && $class !== Listing::class . '\Interceptor') {
+                return false;
+            }
+            $config = $listing->getContext()->getDataProvider()->getConfigData();
+            if (($config['component'] ?? null) !== self::PROVIDER) {
+                return false;
+            }
+            foreach (['exports', 'links', 'listens'] as $key) {
+                if (!empty($config[$key])) {
+                    return false;
+                }
+            }
+            if ($this->selfCheck->settingsProblem() !== null) {
+                return false;
+            }
+            $context = $this->assetRepository->getStaticViewFileContext()->getPath();
+            if (!preg_match('#^adminhtml/[A-Za-z0-9_]+/[A-Za-z0-9_.-]+/[A-Za-z]{2,3}_[A-Za-z0-9]{2,4}\z#', $context)) {
+                return false;
+            }
+            return $this->selfCheck->transformActive($this->selfCheck->context($context), self::NAME);
+        } catch (\Throwable $e) {
+            $this->logger->error('rustpack: grid_data_once skipped: ' . $e->getMessage());
+            return false;
+        }
+    }
+}

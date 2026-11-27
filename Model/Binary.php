@@ -1,0 +1,163 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustpack\Model;
+
+use Magento\Framework\Component\ComponentRegistrar;
+
+/**
+ * The rustpack binaries shipped inside this module: bin/rustpack-x86_64 and bin/rustpack-aarch64, static
+ * builds of the same source, each with its own .sha256. The host's architecture picks one. The module
+ * accepts exactly the version it ships with, and only when the chosen file's sha256 equals its pin.
+ */
+class Binary
+{
+    /** `rustpack --version` output this module release accepts. */
+    public const ACCEPTED_VERSION = 'rustpack 0.9.0 (manifest format 1)';
+
+    /** Manifest format this module reads. */
+    public const MANIFEST_FORMAT = 1;
+
+    private const BUILD_TIMEOUT = 900;
+
+    private readonly string $machine;
+
+    /** @param string|null $machine `php_uname('m')` of the host; a value is for tests */
+    public function __construct(
+        private readonly ComponentRegistrar $componentRegistrar,
+        ?string $machine = null
+    ) {
+        $this->machine = $machine ?? php_uname('m');
+    }
+
+    /**
+     * The shipped build for this host: 'x86_64' (x86_64, amd64) or 'aarch64' (aarch64, arm64); null for any
+     * other architecture.
+     */
+    public function architecture(): ?string
+    {
+        return match (strtolower($this->machine)) {
+            'x86_64', 'amd64' => 'x86_64',
+            'aarch64', 'arm64' => 'aarch64',
+            default => null,
+        };
+    }
+
+    public function path(): string
+    {
+        return $this->componentRegistrar->getPath(ComponentRegistrar::MODULE, 'Storeframe_Rustpack')
+            . '/bin/rustpack-' . ($this->architecture() ?? 'unsupported');
+    }
+
+    /**
+     * Null when the binary is usable; otherwise why not.
+     */
+    public function problem(): ?string
+    {
+        $arch = $this->architecture();
+        if ($arch === null) {
+            return sprintf('no rustpack build for architecture "%s" (supported: x86_64, aarch64)', $this->machine);
+        }
+        $bin = $this->path();
+        if (!is_file($bin)) {
+            return 'binary missing: ' . $bin;
+        }
+        if (!is_executable($bin)) {
+            return 'binary not executable: ' . $bin;
+        }
+        $pinFile = $bin . '.sha256';
+        $pin = is_file($pinFile) ? strtolower(trim((string) strtok((string) file_get_contents($pinFile), " \n"))) : '';
+        if (!preg_match('/^[0-9a-f]{64}$/', $pin)) {
+            return sprintf('bin/rustpack-%s.sha256 missing or invalid', $arch);
+        }
+        $actual = hash_file('sha256', $bin);
+        if (!is_string($actual) || !hash_equals($pin, $actual)) {
+            return sprintf('binary sha256 differs from bin/rustpack-%s.sha256', $arch);
+        }
+        $version = $this->version();
+        if ($version !== self::ACCEPTED_VERSION) {
+            return sprintf('binary version "%s" is not the accepted "%s"', (string) $version, self::ACCEPTED_VERSION);
+        }
+        return null;
+    }
+
+    public function version(): ?string
+    {
+        if ($this->architecture() === null) {
+            return null;
+        }
+        $r = $this->run(['--version'], 30);
+        return $r['exit'] === 0 ? trim($r['stdout']) : null;
+    }
+
+    /**
+     * Runs `rustpack build` (no shell). Returns exit code, stdout, stderr and seconds.
+     * $previous: the previous release's pub/static, whose bundle files the build carries forward.
+     *
+     * @param string[] $locales
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float}
+     */
+    public function build(string $root, string $area, string $theme, array $locales, int $threads, ?string $previous = null): array
+    {
+        $args = ['build', '--root', $root, '--area', $area, '--theme', $theme, '--threads', (string) max(1, $threads)];
+        if ($previous !== null) {
+            $args[] = '--previous';
+            $args[] = $previous;
+        }
+        foreach ($locales as $locale) {
+            $args[] = '--locale';
+            $args[] = $locale;
+        }
+        return $this->run($args, self::BUILD_TIMEOUT);
+    }
+
+    /**
+     * @param string[] $args
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float}
+     */
+    private function run(array $args, int $timeout): array
+    {
+        $start = microtime(true);
+        $spec = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $proc = proc_open(array_merge([$this->path()], $args), $spec, $pipes);
+        if (!is_resource($proc)) {
+            return ['exit' => -1, 'stdout' => '', 'stderr' => 'proc_open failed', 'seconds' => 0.0];
+        }
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $out = '';
+        $err = '';
+        $exit = -1;
+        while (true) {
+            $read = [$pipes[1], $pipes[2]];
+            $w = null;
+            $e = null;
+            if (@stream_select($read, $w, $e, 1) !== false) {
+                foreach ($read as $p) {
+                    $chunk = (string) fread($p, 65536);
+                    if ($p === $pipes[1]) {
+                        $out .= $chunk;
+                    } else {
+                        $err .= $chunk;
+                    }
+                }
+            }
+            $status = proc_get_status($proc);
+            if (!$status['running']) {
+                $exit = (int) $status['exitcode'];
+                $out .= (string) stream_get_contents($pipes[1]);
+                $err .= (string) stream_get_contents($pipes[2]);
+                break;
+            }
+            if (microtime(true) - $start > $timeout) {
+                proc_terminate($proc, 9);
+                $err .= "\nkilled after {$timeout}s";
+                break;
+            }
+        }
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+        return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start];
+    }
+}

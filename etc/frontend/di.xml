@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\Framework\View\Page\Config\Renderer">
+        <plugin name="storeframeRustpackPlaceFallback" type="Storeframe\Rustpack\Plugin\PlaceFallback" sortOrder="1000"/>
+    </type>
+    <type name="Storeframe\Rustpack\Observer\InjectBundles">
+        <arguments>
+            <!-- the admin URL model is used for admin pages only; on the storefront it must never be created -->
+            <argument name="backendUrl" xsi:type="object">Magento\Backend\Model\UrlInterface\Proxy</argument>
+        </arguments>
+    </type>
+</config>

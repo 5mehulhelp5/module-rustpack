@@ -1,0 +1,12 @@
+<form>
+    <fieldset name="general">
+        <field name="title" formElement="input"/>
+        <field name="extra">
+            <argument name="data" xsi:type="array">
+                <item name="config" xsi:type="array">
+                    <item name="component" xsi:type="string">Vendor_Page/js/extra</item>
+                </item>
+            </argument>
+        </field>
+    </fieldset>
+</form>

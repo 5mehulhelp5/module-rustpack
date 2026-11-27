@@ -1,0 +1,58 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustpack\Plugin;
+
+use Magento\Framework\App\FrontControllerInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
+use Magento\Framework\App\RequestInterface;
+use Storeframe\Rustpack\Model\PrerenderGuard;
+use Storeframe\Rustpack\Model\PrerenderMessages;
+use Storeframe\Rustpack\Model\SelfCheck;
+
+/**
+ * Switch rustpack/admin/prerender (admin, etc/adminhtml/di.xml). Around the whole admin request:
+ * before the front controller matches an action and runs the predispatch observers (in no fixed
+ * order, the guard among them), a request the browser marks as a prerender has its waiting
+ * messages remembered; after it, a refused one gets back what waited before. Any other request,
+ * or the switch off: two header reads at most, no session and no message is touched. Nothing here
+ * can throw: a failure only means the guard refuses.
+ */
+class PrerenderSnapshot
+{
+    public function __construct(
+        private readonly SelfCheck $selfCheck,
+        private readonly PrerenderGuard $guard,
+        private readonly PrerenderMessages $messages
+    ) {
+    }
+
+    public function beforeDispatch(FrontControllerInterface $subject, RequestInterface $request): void
+    {
+        try {
+            if (!$request instanceof HttpRequest) {
+                return;
+            }
+            $header = static fn(string $name): ?string => is_string($v = $request->getHeader($name)) ? $v : null;
+            if ($this->guard->isPrerender($header('Sec-Purpose'), $header('Sec-Fetch-Dest')) && $this->selfCheck->isPrerenderEnabled()) {
+                $this->messages->snapshot();
+            }
+        } catch (\Throwable $e) {
+            return; // no snapshot: the guard takes its own, or refuses
+        }
+    }
+
+    /**
+     * @param mixed $result
+     * @return mixed
+     */
+    public function afterDispatch(FrontControllerInterface $subject, $result)
+    {
+        try {
+            $this->messages->settle();
+        } catch (\Throwable $e) {
+            // the answer goes out as it is
+        }
+        return $result;
+    }
+}

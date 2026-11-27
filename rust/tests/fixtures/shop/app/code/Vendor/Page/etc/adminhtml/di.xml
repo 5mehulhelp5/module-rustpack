@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<config>
+    <preference for="Vendor\Page\Block\Config\PrefInterface" type="Vendor\Page\Block\Config\Pref"/>
+</config>

@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
+    <default>
+        <rustpack>
+            <admin>
+                <enabled>1</enabled>
+                <template_guard>1</template_guard>
+                <grid_data_once>1</grid_data_once>
+                <grid_rows_early>1</grid_rows_early>
+                <pagebuilder_on_open>1</pagebuilder_on_open>
+                <paint_first>1</paint_first>
+                <prerender>1</prerender>
+            </admin>
+            <build>
+                <unused>0</unused>
+            </build>
+            <storefront>
+                <enabled>1</enabled>
+                <build>1</build>
+                <exclude_handles/>
+            </storefront>
+        </rustpack>
+    </default>
+</config>

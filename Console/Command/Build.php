@@ -1,0 +1,42 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustpack\Console\Command;
+
+use Storeframe\Rustpack\Plugin\BuildBundles;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\OutputInterface;
+
+/**
+ * `bin/magento rustpack:build`: starts the build the static content deploy starts
+ * (Plugin/BuildBundles.php), for a deploy whose static content another tool than Magento
+ * deployed. Run it after the static content is in place and before the release goes live.
+ * A theme and language that already has this deploy's bundles is left alone, so running it after
+ * Magento's own static content deploy costs one start of Magento and builds nothing. Always exits
+ * 0: a failed build leaves pages loading the normal way.
+ */
+class Build extends Command
+{
+    private const JOBS = 'jobs';
+
+    public function __construct(private readonly BuildBundles $buildBundles)
+    {
+        parent::__construct();
+    }
+
+    protected function configure(): void
+    {
+        $this->setName('rustpack:build')
+            ->setDescription('Build the rustpack bundles of the deployed static content that has none yet')
+            ->addOption(self::JOBS, 'j', InputOption::VALUE_REQUIRED, 'Threads per theme, 1 to 4', '2');
+        parent::configure();
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $this->buildBundles->build([self::JOBS => (int) $input->getOption(self::JOBS)], true);
+        return 0;
+    }
+}

@@ -1,0 +1,328 @@
+use super::*;
+use crate::graph::Graph;
+use crate::graph::tests::fixture;
+
+static PLAN: std::sync::LazyLock<crate::transform::Plan> = std::sync::LazyLock::new(crate::transform::Plan::default);
+
+fn g(name: &str) -> (std::path::PathBuf, Graph) {
+    let d = fixture(
+        name,
+        &[
+            ("requirejs-config.min.js", "require.config({});"),
+            ("requirejs-min-resolver.min.js", ""),
+            ("requirejs/require.min.js", "var requirejs;"),
+            ("A/js/a.min.js", "define(['A/js/b'],function(b){return b});//# sourceMappingURL=a.map"),
+            ("A/js/b.min.js", "'use strict';define(function(){return 1});"),
+        ],
+    );
+    let gr = Graph::load(&d, 1).unwrap();
+    (d, gr)
+}
+
+fn mods(ids: &[&str]) -> BTreeMap<String, String> {
+    ids.iter().map(|i| ((*i).to_string(), format!("{i}.min.js"))).collect()
+}
+
+#[test]
+fn anonymous_defines_get_their_id() {
+    let (d, gr) = g("render");
+    let m = mods(&["A/js/a", "A/js/b"]);
+    let text = render(&gr, &m, false, &HashMap::new()).unwrap();
+    assert!(text.starts_with("define(\"A/js/a\",['A/js/b']"));
+    assert!(text.contains("(function(){\n'use strict';define(\"A/js/b\",function"), "strict file wrapped");
+    assert!(render(&gr, &m, true, &HashMap::new()).unwrap().starts_with(COMPILE_HINT));
+    let e = checked("core", &text, &m).unwrap();
+    assert_eq!(e.modules, vec!["A/js/a", "A/js/b"]);
+    assert!(e.file.starts_with("core.") && e.min_file.ends_with(".min.js"));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn build_writes_manifest_and_refuses_overlap() {
+    let (d, gr) = g("build");
+    let out = d.join("out");
+    let mut b = Build {
+        graph: &gr,
+        area: "adminhtml".into(),
+        theme: "V/t".into(),
+        locale: "en_US".into(),
+        deployed_version: "1".into(),
+        core: mods(&["A/js/b"]),
+        handles: BTreeMap::from([("page_x".to_string(), mods(&["A/js/a"]))]),
+        out_dir: out.clone(),
+        previous: None,
+        features: Features::default(),
+        transforms: &PLAN,
+        br: BrReuse { cache: &Seen::default(), dirs: Vec::new() },
+        threads: 2,
+    };
+    let (m, _) = b.run().unwrap();
+    assert_eq!(m.handles["page_x"].modules, vec!["A/js/a"]);
+    verify(&out.join("rustpack"), &m).unwrap();
+    std::fs::write(out.join("rustpack").join(&m.core.file), "tampered").unwrap();
+    assert!(verify(&out.join("rustpack"), &m).is_err());
+    b.handles = BTreeMap::from([("page_x".to_string(), mods(&["A/js/a", "A/js/b"]))]);
+    assert!(matches!(b.run(), Err(Error::Check(_))));
+    assert!(!out.join("rustpack").exists(), "a failed build leaves no folder");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn url_paths_lists_only_ids_whose_file_differs() {
+    let m = BTreeMap::from([
+        ("A/js/a".to_string(), "A/js/a.min.js".to_string()),
+        ("lib/x".to_string(), "vendor/lib/x.min.js".to_string()),
+    ]);
+    assert_eq!(url_paths(&m, true), BTreeMap::from([("lib/x".to_string(), "vendor/lib/x".to_string())]));
+    let plain = BTreeMap::from([("a.min".to_string(), "a.min.js".to_string())]);
+    assert!(url_paths(&plain, false).is_empty(), "an id ending in .min keeps its name without minify");
+}
+
+#[test]
+fn a_leftover_temp_folder_is_removed_and_never_written_through() {
+    let (d, gr) = g("leftover");
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let b = Build {
+        graph: &gr,
+        area: "adminhtml".into(),
+        theme: "V/t".into(),
+        locale: "en_US".into(),
+        deployed_version: "1".into(),
+        core: mods(&["A/js/b"]),
+        handles: BTreeMap::new(),
+        out_dir: out.clone(),
+        previous: None,
+        features: Features::default(),
+        transforms: &PLAN,
+        br: BrReuse { cache: &Seen::default(), dirs: Vec::new() },
+        threads: 2,
+    };
+    let tmp = out.join(format!("rustpack.tmp-{}", std::process::id()));
+    // a leftover folder of an earlier run of this pid, with a stray file
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(tmp.join("stray.js"), "old").unwrap();
+    let (m, _) = b.run().unwrap();
+    assert!(!out.join("rustpack/stray.js").exists(), "the leftover is removed, not reused");
+    assert!(!tmp.exists());
+    // the temp name and the target as symlinks to a folder outside: nothing is written there
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &tmp).unwrap();
+    std::fs::remove_dir_all(out.join("rustpack")).unwrap();
+    std::os::unix::fs::symlink(&outside, out.join("rustpack")).unwrap();
+    let (m2, _) = b.run().unwrap();
+    assert_eq!(m.core.sha256, m2.core.sha256);
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing written through a symlink");
+    assert!(std::fs::symlink_metadata(out.join("rustpack")).unwrap().file_type().is_dir(), "the target is a real folder again");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn write_refuses_an_existing_name() {
+    let (d, _gr) = g("exists");
+    let p = d.join("x.js");
+    write(&p, b"one").unwrap();
+    assert!(matches!(write(&p, b"two"), Err(Error::Io(_))));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "one");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn brotli_round_trip_and_reuse_checks_the_content() {
+    let data = b"define('a',[],function(){return 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';});".repeat(50);
+    let br = brotli11(&data).unwrap();
+    assert!(br.len() < data.len() / 5);
+    assert_eq!(unbrotli(&br, data.len()).unwrap(), data);
+    assert!(unbrotli(b"not brotli at all", 100).is_none());
+    assert!(unbrotli(&br, data.len() - 1).is_none(), "decompressing stops past the expected length");
+    let d = fixture("brreuse", &[("x", "")]);
+    let sha = sha256_hex(&data);
+    // a stale .br under the same name is not taken: it decompresses to other bytes
+    std::fs::write(d.join("b.js.br"), brotli11(b"other").unwrap()).unwrap();
+    let cache = Seen::default();
+    let r = BrReuse { cache: &cache, dirs: vec![d.clone()] };
+    assert_eq!(*r.get("b.js", &data, &sha).unwrap(), br, "compressed again");
+    // an intact earlier .br is reused as it is
+    let marker = brotli11(&data).unwrap();
+    std::fs::write(d.join("c.js.br"), &marker).unwrap();
+    let cache2 = Seen::default();
+    let r2 = BrReuse { cache: &cache2, dirs: vec![d.clone()] };
+    assert_eq!(*r2.get("c.js", &data, &sha).unwrap(), marker);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn build_writes_br_twins_and_index() {
+    use std::os::unix::fs::MetadataExt;
+    let (d, gr) = g("brtwins");
+    let out = d.join("out");
+    let b = Build {
+        graph: &gr,
+        area: "adminhtml".into(),
+        theme: "V/t".into(),
+        locale: "en_US".into(),
+        deployed_version: "7".into(),
+        core: mods(&["A/js/b"]),
+        handles: BTreeMap::from([("page_x".to_string(), mods(&["A/js/a"]))]),
+        out_dir: out.clone(),
+        previous: None,
+        features: Features::default(),
+        transforms: &PLAN,
+        br: BrReuse { cache: &Seen::default(), dirs: Vec::new() },
+        threads: 2,
+    };
+    let (m, _) = b.run().unwrap();
+    let dir = out.join("rustpack");
+    for e in [&m.core, &m.handles["page_x"]] {
+        let names = e.names();
+        assert_eq!(names.len(), 4);
+        let ino = |f: &str| std::fs::metadata(dir.join(f)).unwrap().ino();
+        assert_eq!(ino(&names[0]), ino(&names[1]));
+        assert_eq!(ino(&names[2]), ino(&names[3]));
+        assert_eq!(unbrotli(&std::fs::read(dir.join(&names[2])).unwrap(), 1 << 20).unwrap(), std::fs::read(dir.join(&names[0])).unwrap());
+    }
+    let idx: Index = serde_json::from_slice(&std::fs::read(dir.join(INDEX_FILE)).unwrap()).unwrap();
+    assert_eq!(idx.deployed_version, "7");
+    assert_eq!(idx.handles["page_x"], m.handles["page_x"].file.trim_end_matches(".js"));
+    std::fs::write(dir.join(format!("{}.br", m.core.file)), b"x").unwrap();
+    assert!(verify(&dir, &m).is_err(), "a changed .br fails the check");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn an_edited_source_replaces_its_file_in_the_bundle() {
+    let (d, gr) = g("edited");
+    let m = mods(&["A/js/a"]);
+    let ed = HashMap::from([("A/js/a".to_string(), "define(['A/js/b'],function(b){return b+1});".to_string())]);
+    let text = render(&gr, &m, false, &ed).unwrap();
+    assert!(text.starts_with("define(\"A/js/a\",['A/js/b'],function(b){return b+1});"), "{text}");
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// One theme/locale folder with the same two files as `g`, at a path of its own.
+fn folder(name: &str, b_body: &str) -> (std::path::PathBuf, Graph) {
+    let d = fixture(
+        name,
+        &[
+            ("requirejs-config.min.js", "require.config({});"),
+            ("requirejs-min-resolver.min.js", ""),
+            ("requirejs/require.min.js", "var requirejs;"),
+            ("A/js/a.min.js", "define(['A/js/b'],function(b){return b});//# sourceMappingURL=a.map"),
+            ("A/js/b.min.js", b_body),
+        ],
+    );
+    let gr = Graph::load(&d, 1).unwrap();
+    (d, gr)
+}
+
+fn inode_of(p: &std::path::Path) -> u64 {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(p).unwrap().ino()
+}
+
+#[test]
+fn a_second_folder_with_the_same_sources_gets_hardlinks_and_the_same_manifest() {
+    let same = "'use strict';define(function(){return 1});";
+    let (d1, g1) = folder("seen-one", same);
+    let (d2, g2) = folder("seen-two", same);
+    let (d3, g3) = folder("seen-three", "'use strict';define(function(){return 2});");
+    let seen = Seen::default();
+    let build = |gr: &Graph, out: &std::path::Path, locale: &str| {
+        Build {
+            graph: gr,
+            area: "adminhtml".into(),
+            theme: "V/t".into(),
+            locale: locale.into(),
+            deployed_version: "1".into(),
+            core: mods(&["A/js/b"]),
+            handles: BTreeMap::from([("page_x".to_string(), mods(&["A/js/a"]))]),
+            out_dir: out.to_path_buf(),
+            previous: None,
+            features: Features::default(),
+            transforms: &PLAN,
+            br: BrReuse { cache: &seen, dirs: Vec::new() },
+            threads: 2,
+        }
+        .run()
+        .unwrap()
+        .0
+    };
+    let (o1, o2, o3) = (d1.join("out"), d2.join("out"), d3.join("out"));
+    let m1 = build(&g1, &o1, "en_US");
+    let m2 = build(&g2, &o2, "nl_NL");
+    assert_eq!(seen.brotli_counts(), (2, 0), "each bundle is compressed once in a run");
+    assert_eq!(serde_json::to_string(&m1.core).unwrap(), serde_json::to_string(&m2.core).unwrap());
+    assert_eq!(serde_json::to_string(&m1.handles).unwrap(), serde_json::to_string(&m2.handles).unwrap());
+    assert_eq!(m2.locale, "nl_NL");
+    for e in std::iter::once(&m1.core).chain(m1.handles.values()) {
+        for f in e.names() {
+            let (a, b) = (o1.join("rustpack").join(&f), o2.join("rustpack").join(&f));
+            assert_eq!(std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap(), "{f}");
+            assert_eq!(inode_of(&a), inode_of(&b), "{f} is one file on disk");
+        }
+    }
+    verify(&o2.join("rustpack"), &m2).unwrap();
+    // a folder whose source differs gets its own bytes, checked like the first one
+    let m3 = build(&g3, &o3, "de_DE");
+    assert_ne!(m3.core.sha256, m1.core.sha256);
+    assert_eq!(m3.handles["page_x"].sha256, m1.handles["page_x"].sha256, "the bundle without the changed file is the same");
+    assert!(std::fs::read_to_string(o3.join("rustpack").join(&m3.core.file)).unwrap().contains("return 2"));
+    assert_eq!(seen.brotli_counts(), (3, 0));
+    // what the 0.8.0 code wrote for the same input: every folder built on its own
+    let alone = Seen::default();
+    let b = Build {
+        graph: &g2,
+        area: "adminhtml".into(),
+        theme: "V/t".into(),
+        locale: "nl_NL".into(),
+        deployed_version: "1".into(),
+        core: mods(&["A/js/b"]),
+        handles: BTreeMap::from([("page_x".to_string(), mods(&["A/js/a"]))]),
+        out_dir: d2.join("alone"),
+        previous: None,
+        features: Features::default(),
+        transforms: &PLAN,
+        br: BrReuse { cache: &alone, dirs: Vec::new() },
+        threads: 1,
+    };
+    let (m, _) = b.run().unwrap();
+    assert_eq!(serde_json::to_string(&m).unwrap(), serde_json::to_string(&m2).unwrap(), "sharing changes no byte of the manifest");
+    for d in [d1, d2, d3] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[test]
+fn a_linked_name_that_is_no_longer_the_earlier_file_is_read_and_checked() {
+    let same = "'use strict';define(function(){return 1});";
+    let (d1, g1) = folder("relink-one", same);
+    let seen = Seen::default();
+    let b = Build {
+        graph: &g1,
+        area: "adminhtml".into(),
+        theme: "V/t".into(),
+        locale: "en_US".into(),
+        deployed_version: "1".into(),
+        core: mods(&["A/js/b"]),
+        handles: BTreeMap::new(),
+        out_dir: d1.join("out"),
+        previous: None,
+        features: Features::default(),
+        transforms: &PLAN,
+        br: BrReuse { cache: &seen, dirs: Vec::new() },
+        threads: 1,
+    };
+    let (m, _) = b.run().unwrap();
+    let dir = d1.join("out/rustpack");
+    // the name is claimed to be a link of another file, but is not: its bytes are hashed
+    let other = d1.join("other.js");
+    std::fs::write(&other, "x").unwrap();
+    let linked = HashMap::from([(m.core.file.clone(), other)]);
+    verify_placed(&dir, &m, &linked).unwrap();
+    std::fs::remove_file(dir.join(&m.core.file)).unwrap();
+    std::fs::write(dir.join(&m.core.file), "tampered").unwrap();
+    assert!(verify_placed(&dir, &m, &linked).is_err());
+    assert!(verify(&dir, &m).is_err());
+    let _ = std::fs::remove_dir_all(d1);
+}

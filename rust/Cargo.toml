@@ -1,0 +1,42 @@
+[package]
+name = "rustpack"
+version = "0.9.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Per-page RequireJS bundles for Magento, computed from the shop's code"
+
+[[bin]]
+name = "rustpack"
+path = "src/main.rs"
+
+# The dependency list is closed; dev/depcheck.sh enforces it.
+[dependencies]
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+oxc_allocator = "0.159"
+oxc_ast = "0.159"
+oxc_parser = { version = "0.159", default-features = false }
+oxc_span = "0.159"
+brotli = { version = "8", default-features = false, features = ["std"] }
+quick-xml = "0.42"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+pedantic = { level = "warn", priority = -1 }
+mod_module_files = "deny"
+# RequireJS and Magento match `.js` / `.phtml` case-sensitively; a case-insensitive check would accept
+# names they never load.
+case_sensitive_file_extension_comparisons = "allow"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

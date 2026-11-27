@@ -1,0 +1,1 @@
+<page><head><script src="requirejs/require.js"/></head><body><block name="require.js" template="Vendor_Base::require-js.phtml"/><block name="shop.core" template="Vendor_Base::shop-core.phtml"/></body></page>

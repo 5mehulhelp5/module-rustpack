@@ -1,0 +1,113 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustpack\Model;
+
+use Magento\Framework\App\CacheInterface;
+use Magento\Framework\Lock\LockManagerInterface;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
+
+/**
+ * Storefront step-backs: page types on which the final-response check found rustpack's output
+ * changed. Kept per static context, store view and manifest key (`core` or a layout handle of the
+ * manifest, never a request-specific handle) in the Magento cache, under the deploy version: the
+ * next deploy starts clean. While a record exists that page type gets no injection.
+ * Only fixed words are stored (ResponseCheck::REASONS), no text from a page.
+ */
+class StepBack implements ResetAfterRequestInterface
+{
+    private const CACHE_PREFIX = 'storeframe_rustpack_stepback_';
+    private const CACHE_LIFETIME = 2592000; // 30 days; a new deploy version is a new key
+    private const MAX_RECORDS = 500;
+    private const LOCK_NAME = 'storeframe_rustpack_stepback';
+    private const LOCK_TIMEOUT = 1;
+    private const CONTEXT = '#^frontend/[A-Za-z0-9_]+/[A-Za-z0-9_.-]+/[A-Za-z]{2,3}_[A-Za-z0-9]{2,4}\z#';
+    private const NAME = '#^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z#';
+
+    /** @var array<string, array<string, array{reason: string, count: int, first: int, last: int}>> by cache key */
+    private array $memo = [];
+
+    public function __construct(
+        private readonly CacheInterface $cache,
+        private readonly SelfCheck $selfCheck,
+        private readonly LockManagerInterface $lockManager
+    ) {
+    }
+
+    /** Why this page type is stepped back for this deploy, or null. */
+    public function reason(string $context, string $store, string $key): ?string
+    {
+        return $this->records()[$store . '|' . $context . '|' . $key]['reason'] ?? null;
+    }
+
+    /** Records one failed check; returns whether it was stored. */
+    public function record(string $context, string $store, string $key, string $reason): bool
+    {
+        if (!in_array($reason, ResponseCheck::REASONS, true) || !preg_match(self::CONTEXT, $context) || str_contains($context, '..')
+            || !preg_match(self::NAME, $store) || !preg_match(self::NAME, $key)
+        ) {
+            return false;
+        }
+        $cacheKey = $this->cacheKey();
+        if ($cacheKey === null || !$this->lockManager->lock(self::LOCK_NAME, self::LOCK_TIMEOUT)) {
+            return false;
+        }
+        try {
+            unset($this->memo[$cacheKey]);
+            $records = $this->records();
+            $id = $store . '|' . $context . '|' . $key;
+            $now = time();
+            if (!isset($records[$id]) && count($records) >= self::MAX_RECORDS) {
+                return false;
+            }
+            $records[$id] = [
+                'reason' => $records[$id]['reason'] ?? $reason,
+                'count' => ($records[$id]['count'] ?? 0) + 1,
+                'first' => $records[$id]['first'] ?? $now,
+                'last' => $now,
+            ];
+            $this->cache->save((string) json_encode($records), $cacheKey, [], self::CACHE_LIFETIME);
+            $this->memo[$cacheKey] = $records;
+        } finally {
+            $this->lockManager->unlock(self::LOCK_NAME);
+        }
+        return true;
+    }
+
+    /**
+     * Every record of the current deploy version, `<store>|<context>|<key>` => record.
+     *
+     * @return array<string, array{reason: string, count: int, first: int, last: int}>
+     */
+    public function records(): array
+    {
+        $cacheKey = $this->cacheKey();
+        if ($cacheKey === null) {
+            return [];
+        }
+        if (isset($this->memo[$cacheKey])) {
+            return $this->memo[$cacheKey];
+        }
+        $raw = $this->cache->load($cacheKey);
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        $records = [];
+        foreach (is_array($data) ? $data : [] as $id => $r) {
+            if (is_string($id) && is_array($r) && in_array($r['reason'] ?? null, ResponseCheck::REASONS, true)) {
+                $records[$id] = ['reason' => (string) $r['reason'], 'count' => (int) ($r['count'] ?? 1),
+                    'first' => (int) ($r['first'] ?? 0), 'last' => (int) ($r['last'] ?? 0)];
+            }
+        }
+        return $this->memo[$cacheKey] = $records;
+    }
+
+    private function cacheKey(): ?string
+    {
+        $version = $this->selfCheck->deployedVersion();
+        return $version === '' ? null : self::CACHE_PREFIX . hash('sha256', $version);
+    }
+
+    public function _resetState(): void
+    {
+        $this->memo = [];
+    }
+}

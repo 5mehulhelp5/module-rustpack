@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+    <event name="view_block_abstract_to_html_after">
+        <observer name="storeframe_rustpack_inject" instance="Storeframe\Rustpack\Observer\InjectBundles"/>
+    </event>
+    <event name="controller_front_send_response_before">
+        <observer name="storeframe_rustpack_check_response" instance="Storeframe\Rustpack\Observer\CheckResponse"/>
+    </event>
+</config>

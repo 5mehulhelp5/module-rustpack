@@ -1,0 +1,117 @@
+# Rustpack: what was tried
+
+Every idea below was meant to make the Magento admin or storefront faster while keeping RequireJS, Knockout and extension compatibility. Each one was measured; the ones that did not clear their bar were dropped.
+
+Unless noted, numbers come from a heavy admin (Mage-OS 3.6, many extensions), warm browser, with and without Rustpack measured in the same hour. "Usable" is the time from opening a page until it can be used.
+
+## Where the time goes
+
+Before building anything: on the admin product edit page, the server answered in 0.75 s but the page became usable at 2.45 s. The browser loaded 474 script files (all from its cache) and Knockout built 521 components, 81% of them in closed sections. About 1.2 s of building happened after the last file arrived.
+
+So the browser is the slow part: first the chain of small RequireJS requests, then Knockout's work. Everything below targets one of the two.
+
+## Loading the scripts
+
+| Idea | Result | Kept? |
+|---|---|---|
+| **One shared bundle plus one per page type**, found by reading the shop's code | Product edit −18 to −22%, customer grid −28%, order grid −18%, product grid −9 to −20%. Scripts on product edit 474 → 84 | **Yes**, the core of Rustpack |
+| Register bundles through RequireJS's own `bundles` setting | −17 to −20% on product edit; no change to how modules are defined | **Yes**, the loading method |
+| Templates inside the bundles | Template requests 32–70 → 0–2 per page; helps most on slower networks | **Yes** |
+| Compressed copies and preload links | Shared bundle on the wire 832 KB → 180 KB | **Yes** |
+| Show the page first, then run the bundles | Not slower anywhere, a small gain; fixed light screens that were 6–9% slower at "HTML visible" | **Yes** |
+| Fetch the next deploy's bundles while the browser is idle | Open tabs keep working across a deploy | **Yes** |
+| Preload every module from its declaration | Product edit 2.38 s → 2.73–2.82 s | No, slower |
+| One bundle for the whole configuration screen | 1.6 × the size of what the page needs | No, split per section instead |
+| Faster scheduling (microtasks), or a synchronous loader | Page errors on every load | No |
+| Preload links for the files outside the bundles | Usable 0.16–0.30 s sooner on desktop, but first paint 0.35–1.2 s later | No |
+| Bundles at higher download priority | 0.5–0.7 s gain on a realistic phone line (bar 1.5 s), first paint 0.4 s later | No |
+| More libraries in the shared bundle | Shared bundle +51%, phone pages 1.6–2.5 s later | No |
+| Find page contents by visiting pages in a browser (the MagePack way) | Works, but needs a browser and an admin login on every shop at every deploy | No: reading the code finds the same and covers pages nobody visited |
+
+**Mixins are the trap.** Once one module that an extension changes through a mixin is inside a bundle, every mixin on that page stops working (seen on 5 of 5 product grid and 11 of 11 product edit loads). Those modules are now never bundled, and every test checks the list of active mixins.
+
+**A safety net is required.** Without one, a page with a missing bundle hangs for good (3 of 3). With the browser fallback it recovers at normal speed (5 of 5). A bundle that arrives cut in half breaks the page silently, so the server checks every file's fingerprint before adding bundles.
+
+## Knockout and the UI components
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Skip the template check that almost always fails | CMS page edit about −17% in one run, product grid −4.5%. 0 differences from stock in 14,000 calls | **Yes** (`template_guard`) |
+| Page Builder starts when it comes into view | Spinner gone 0.28 s sooner warm, 0.54 s sooner on a first visit | **Yes** (`pagebuilder_on_open`) |
+| Build closed form sections only when opened | Only 43 ms sooner (bar 100 ms); work moves rather than disappears, and an early save loses fields | No |
+| Precompiled Knockout bindings | 10–20 ms, not visible | No |
+| Templates prepared at deploy | At most 77–103 ms of script time (bar 200 ms); templates are already bundled | No |
+| A greyed form skeleton from the server | Shown from first paint but removed 0.1–0.3 s too early; layout jump and speed unchanged | No |
+| An admin that never reloads the page | −16 to −28%, but forms doubled their fields and memory grew from 33 to 80 MB in 10 visits | No |
+| Prepare the next admin page before the click | Back from a form: 1.5 s → 0.15 s | **Yes** (`prerender`), with server rules so only harmless pages are prepared |
+| Back/forward cache in the admin | Blocked by Magento's no-store header, a security choice | No |
+
+## The server side
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Grids building their rows twice | Confirmed on product and order grids; 0.45–0.6 s of server work saved on a product grid | **Yes** (`grid_data_once`) |
+| Grid rows requested as soon as filters and sorting are known | Request leaves 75–176 ms earlier | **Yes** (`grid_rows_early`) |
+| Grid rows handed over at once from a cache | Data 11 ms later or 96 ms sooner (bar 300 ms); the browser's own work still gates the rows by 1.2–1.5 s | No |
+| Start the grid request before the grid exists | Filters and paging are not known yet: wrong rows, then a second request | No |
+| Cache the product form description between loads | Would save 0.23 s, but no two descriptions were ever equal (0 of 13 similar products) | No |
+| Shrink the data inside the page | 20–25 KB on the wire, 3.5 ms to parse | No |
+| Record which bundled modules each page really uses, and split bundles by it | Counts were exact, but no build change ever showed a gain from them | No, removed |
+
+## The storefront
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Same bundles for storefront pages | Usable 1.3–3.7 s sooner on desktop, about 1 s of 15–21 s on a slow phone; first paint unchanged | **Yes** |
+| Detect themes without RequireJS (Hyvä and similar) and leave them alone | Detected from the theme's own layout, no theme names | **Yes** |
+| Step back when another extension rewrites the page | Checked before sending (0.3 ms per page) and in the browser | **Yes** |
+| Prepare the next storefront page on hover | Usable 30 ms after the click if finished, but needs about 3 s in the background; after a normal hover the page came 1.0–1.5 s later | No |
+| Start bundle downloads after the stylesheets | No gain on the phone | No |
+| Delay or block third-party scripts (tags, chat, tracking) | Not attempted: other sites' scripts are left alone | No, out of scope |
+| Modern image formats, HTTP/2, server cache tuning | Real gains, but server or content work, not a module | No, out of scope |
+
+On a slow phone the checkout is usable about 5.5 s sooner, but its first paint comes about 0.8 s later and the layout moves a bit more while loading. The remaining phone time is mostly pictures (about 2 MB) and third-party scripts (about 1 MB), against 0.4 MB of the shop's own JavaScript.
+
+## Light admins
+
+On an admin with few extensions (Magento 2.4.8, 245 scripts on product edit) no screen gained in both runs. Rustpack is for heavy admins; on light ones it is neutral, never incorrect.
+
+## The build
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Run the build inside Magento's static content deploy | No separate step to remember | **Yes** |
+| Store identical bundles once | Disk per release 592 MB → 17.5 MB | **Yes** |
+| Look up each module once, run work in parallel | Same output, about 6 × faster (286 s → 44 s on a large shop) | **Yes** |
+| Build only the themes and languages that are used | About 21 s on that shop, a few seconds on a small one | **Yes** |
+| Ship the helper program in a shared server image | A bad build would reach every shop at once | No: it ships inside the module |
+
+## Other tools considered
+
+| Tool | Why not used |
+|---|---|
+| Magento's built-in bundling | Size-based chunks, no per-page choice |
+| MagePack | Needs a crawl in a headless browser and Node; storefront only; no fallback |
+| Baler | Storefront only, one bundle per theme, never left alpha |
+| A Rust command-line tool for Magento | Copies Magento's size-based bundling, no per-page bundles |
+| A new admin UI, or another platform | Breaks extensions; the slow part is the admin's browser code, which a new server does not change |
+
+No head-to-head speed test against MagePack or Baler was run; the comparison is by design.
+
+## Lessons about measuring
+
+- Measure on a realistic network. With the test browser next to the server, network delay is zero and the first-visit gain is hidden.
+- The browser's built-in throttle overstated gains; a real shaped line (1.6 Mbit/s, 150 ms) gave a third of the number.
+- Some screens run at two speeds even without Rustpack. Judge them on pooled runs, with and without Rustpack in the same hour.
+- A fresh browser for every load understates the gain: the browser's code cache never warms.
+- Check that "off" is really off, and check the list of active mixins, not only that the page renders.
+- Leave a pause between loads; a busy server distorts the result.
+
+## Open questions
+
+- A real ARM server, Firefox and Safari: not measured yet.
+- A shop with a Hyvä storefront: detection tested on a stand-in theme only.
+- Checkout payment and shipping steps: not measured.
+- Proof of stepping back on real one-page-checkout and speed extensions.
+- A late shared admin bundle (over 30 s) can still leave script errors on product edit.
+- Ideas for after scripts: one stylesheet per page type, and fonts that do not make the page jump.

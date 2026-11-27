@@ -1,0 +1,15 @@
+{
+    "storeframe_rustpack_usage": {
+        "column": {
+            "day": true,
+            "build": true,
+            "handle": true,
+            "module_id": true,
+            "load_count": true,
+            "later_count": true
+        },
+        "constraint": {
+            "PRIMARY": true
+        }
+    }
+}

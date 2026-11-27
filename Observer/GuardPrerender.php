@@ -1,0 +1,78 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustpack\Observer;
+
+use Magento\Backend\Model\Auth\Session as AuthSession;
+use Magento\Framework\App\ActionFlag;
+use Magento\Framework\App\ActionInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
+use Magento\Framework\App\Response\Http as HttpResponse;
+use Magento\Framework\Event\Observer;
+use Magento\Framework\Event\ObserverInterface;
+use Magento\Framework\View\LayoutInterface;
+use Storeframe\Rustpack\Model\PrerenderGuard;
+use Storeframe\Rustpack\Model\PrerenderMessages;
+use Storeframe\Rustpack\Model\SelfCheck;
+
+/**
+ * Switch rustpack/admin/prerender. A top-level request the browser marks as a prerender runs only
+ * when the matched action is GET-only by its declared interfaces, has a page layout of its own,
+ * the admin is signed in and no one-time message waits in the session (a sticky notice is not
+ * one: no page render removes it). Otherwise: empty 409, the action never runs, nothing is
+ * consumed, and what this request added to the session's messages is taken back (Model/
+ * PrerenderMessages; other predispatch observers run before and after this one). Runs again for
+ * every forwarded action.
+ */
+class GuardPrerender implements ObserverInterface
+{
+    public const HEADER = 'X-Rustpack-Prerender';
+    /**
+     * The status of a refusal. Not a 2xx: the browser keeps a successful answer and uses it for the
+     * real click (a 204 left the click dead); a failed one is dropped and the click loads normally.
+     * 409 because nothing in front counts it or replaces it: the ban rules count 400, 401, 403, 404
+     * and 405, the counters 403, 429 and 503, and the web server puts its own page over 403 and 404
+     * only. Browsers do not retry it by themselves (as they may 408, 421, 425).
+     */
+    public const REFUSED = 409;
+
+    public function __construct(
+        private readonly SelfCheck $selfCheck,
+        private readonly PrerenderGuard $guard,
+        private readonly ActionFlag $actionFlag,
+        private readonly HttpResponse $response,
+        private readonly AuthSession $authSession,
+        private readonly PrerenderMessages $messages,
+        private readonly LayoutInterface $layout
+    ) {
+    }
+
+    public function execute(Observer $observer): void
+    {
+        $request = $observer->getEvent()->getData('request');
+        if (!$request instanceof HttpRequest || !$this->selfCheck->isPrerenderEnabled()) {
+            return;
+        }
+        $header = static fn(string $name): ?string => is_string($v = $request->getHeader($name)) ? $v : null;
+        if (!$this->guard->isPrerender($header('Sec-Purpose'), $header('Sec-Fetch-Dest'))) {
+            return;
+        }
+        try {
+            $action = $observer->getEvent()->getData('controller_action');
+            $reason = !$this->authSession->isLoggedIn() ? 'no-session' : $this->guard->refusal(
+                is_object($action) ? array_values(class_implements($action) ?: []) : [],
+                (bool) $this->layout->getUpdate()->pageHandleExists(strtolower((string) $request->getFullActionName())),
+                $this->messages->pending()
+            );
+        } catch (\Throwable $e) {
+            $reason = 'error';
+        }
+        if ($reason !== null) {
+            $this->actionFlag->set('', ActionInterface::FLAG_NO_DISPATCH, true);
+            $this->response->clearBody();
+            $this->response->setHttpResponseCode(self::REFUSED);
+            $this->response->setHeader(self::HEADER, $reason, true);
+            $this->messages->refuse();
+        }
+    }
+}

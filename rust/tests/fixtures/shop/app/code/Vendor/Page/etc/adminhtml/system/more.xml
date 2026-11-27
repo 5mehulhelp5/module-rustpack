@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<include>
+    <group id="more">
+        <frontend_model>Vendor\Page\Block\Config\Button</frontend_model>
+    </group>
+</include>

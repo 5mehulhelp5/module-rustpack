@@ -1,0 +1,131 @@
+# Storeframe_Rustpack
+
+Rustpack makes the Magento 2 / Mage-OS admin and storefront load their JavaScript much faster, **without replacing RequireJS, Knockout or the UI components**. Every extension keeps working as it did.
+
+It is a normal Magento module with a small helper program (written in Rust) inside it. The program prepares script bundles during the deploy; the module puts them on the pages.
+
+What was tried, what it gained and why some ideas were dropped: [RESEARCH.md](RESEARCH.md).
+
+## The problem
+
+A Magento page does not load its JavaScript once. RequireJS discovers it piece by piece: a script loads, says it needs three more, those load and ask for more. A product edit page in a busy admin needs close to 500 files this way. Even from the browser cache, that chain of small requests, plus Knockout building hundreds of UI components, is where most of the time goes. The server is usually not the slow part.
+
+## The ways to make it faster
+
+| Approach | What it does | Why it is not enough, or not for everyone |
+|---|---|---|
+| Magento's own JS bundling | Packs all scripts into size-based chunks | No choice per page: every page downloads nearly everything, which is often slower in practice |
+| Magento's JS merging | Glues the files listed in the page head together | The RequireJS modules, which are the bulk, still load one by one |
+| MagePack | Visits pages in a headless browser and records what they load | Needs Node and a browser at build time, storefront only, a page it did not visit gets nothing, no safety net if a bundle fails |
+| Baler | Bundles from a static scan | Storefront only, one bundle per theme, never finished |
+| A new storefront (Hyvä and similar) | Drops RequireJS and Knockout from the storefront | The fastest storefront, but a rebuild of the theme, and extensions need compatible versions. The admin is unchanged |
+| A new admin (server-rendered, or a single-page app) | Replaces the admin UI | Fastest admin, but breaks every extension that adds admin screens, grids or form fields |
+| **Rustpack** | Reads the shop's own code at deploy and builds one shared bundle plus one bundle per page type, for admin and storefront | Keeps the existing stack, so it cannot remove Knockout's own work on the page; see "Where the ceiling is" |
+
+Rustpack is the furthest you can go while keeping RequireJS, Knockout and full extension compatibility. Beyond it the next step is replacing the frontend itself.
+
+## What it changes
+
+- **Hundreds of files become a few bundles.** The admin product edit page goes from about 470 script requests to about 80; a grid from about 170 to about 20.
+- **Each page type gets exactly what it needs**, worked out from layout files, UI component files, templates and the RequireJS configuration. No page is visited, no browser is needed, and a page nobody tested still gets a correct bundle.
+- **A few admin tasks no longer happen twice or too early**: grids stop building their rows twice, Page Builder starts when it comes into view, and a template check that almost always fails is skipped.
+- **The next admin page can be ready before you click** (Chrome and Edge): pressing Back on a form shows the list almost at once.
+
+Measured on a heavy admin (many extensions), warm browser:
+
+| Screen | Faster by |
+|---|---|
+| Customer grid | 28% |
+| Product edit | 18–22% |
+| Order grid | 18% |
+| Product grid | 9–20% |
+| Product edit, first visit with 60 ms network delay | 5.9 s → 2.4 s |
+| Back from a form to its list, page prepared | 1.5 s → 0.15 s |
+
+On the storefront, pages were usable 1.3 to 3.7 seconds sooner on desktop and about 1 second sooner on a slow phone. The first visible content appears at the same time as before.
+
+On a light admin with few extensions there is nothing to gain: the stock loading is already fast enough.
+
+## Where the ceiling is
+
+- **Knockout still builds every component.** After the scripts are in, a heavy product form still spends about a second building its parts. Making that faster means changing how Knockout and the UI components work, which breaks extensions.
+- **On a phone, pictures and other sites' scripts dominate.** A typical storefront page carries about 2 MB of pictures and 1 MB of third-party scripts against 0.4 MB of its own JavaScript. Rustpack does not touch third-party scripts or pictures.
+- **First paint does not move.** It waits for stylesheets and the HTML, not for scripts.
+
+## Safety
+
+- **Any problem means normal loading.** Before adding bundles to a page, the module checks the settings, that the bundles belong to this deploy and that no file was changed. In the browser a small safety script reloads a missing, broken or very late bundle as single files.
+- **Extensions keep their changes.** A script that an extension changes through a RequireJS "mixin" is never put in a bundle.
+- **It steps back by itself** when another extension moves or rewrites its output, per page type, until the next deploy. The code names no theme or extension.
+- **No Magento or extension file is changed.** Only plugins, observers, layout and settings.
+- **Production mode only.** In developer mode it stays out of the way.
+
+## Install
+
+Install the module (`app/code/Storeframe/Rustpack`, or the composer package `storeframe/module-rustpack`), enable it and run a normal deploy. From the next page load on, every feature is on.
+
+It needs production mode, Magento's JS bundling off, JS merging off and static file signing on. If one of those does not hold, pages load the normal way.
+
+```
+bin/magento rustpack:status     # is it working, and if not, why
+```
+
+The deploy builds bundles only for the themes and languages that are used, which takes seconds. If your deploy prepares the static files with another tool than `setup:static-content:deploy`, run `bin/magento rustpack:build` after that step.
+
+## Settings
+
+Stores > Configuration > Advanced > System, groups "Rustpack" and "Rustpack storefront".
+
+| Setting | What it does | On by default |
+|---|---|---|
+| `rustpack/admin/enabled` | Admin pages use the bundles. Off, all admin features below stop too. | Yes |
+| `rustpack/admin/template_guard` | Skips a template check that almost always fails. | Yes |
+| `rustpack/admin/grid_data_once` | Grids no longer build their rows twice. | Yes |
+| `rustpack/admin/grid_rows_early` | Grids ask for their rows as soon as filters and sorting are known. | Yes |
+| `rustpack/admin/pagebuilder_on_open` | Page Builder starts when it comes into view. | Yes |
+| `rustpack/admin/paint_first` | The page is shown before the bundles run. | Yes |
+| `rustpack/admin/prerender` | The browser prepares the next admin page before the click. | Yes |
+| `rustpack/storefront/build` | The deploy also builds storefront bundles. | Yes |
+| `rustpack/storefront/enabled` | Storefront pages use the bundles. Per store view. | Yes |
+| `rustpack/storefront/exclude_handles` | Page types that always load the normal way. | No |
+| `rustpack/build/unused` | Also build themes and languages no store uses (for builds against another database). | No |
+
+Turning a setting off works on the next page load. Turning a build-related one back on needs a deploy.
+
+### Switch off
+
+```
+bin/magento config:set rustpack/admin/enabled 0          # admin
+bin/magento config:set rustpack/storefront/enabled 0     # storefront, all store views
+bin/magento cache:clean config full_page
+```
+
+No deploy needed. The bundle files stay on disk and do no harm.
+
+## Known limits
+
+- The ARM version of the helper program is included but has not run on a real ARM server yet.
+- Not yet tried on a production shop or on a shop with a Hyvä storefront (such themes are detected and get no storefront bundles; their admin still does).
+- Only Chromium-based browsers were measured.
+- If the admin's shared bundle arrives more than 30 seconds late, the product edit page can show script errors.
+
+## For developers
+
+| Path | What |
+|---|---|
+| `bin/` | the helper program for Intel/AMD and ARM, with checksums |
+| `rust/` | its source, tests and build scripts (`rust/README.md`); not part of the installed package |
+| `Plugin/BuildBundles.php`, `Console/Command/Build.php` | start the build after the static content deploy, or by hand |
+| `Model/SelfCheck.php`, `Model/InUse.php` | every check and setting; which themes and languages are used |
+| `Observer/InjectBundles.php` | adds the bundles to a page |
+| `view/base/web/js/fallback.js` | the safety script in the browser |
+| `Console/Command/Status.php` | `rustpack:status` |
+
+Tests are plain scripts, no PHPUnit or Magento needed:
+
+```
+for f in $(find Test/Unit -name '*Test.php'); do php "$f"; done
+for f in $(find Test/Unit -name '*Test.js'); do node "$f"; done
+```
+
+Rules for changes: no theme, extension or page names in the code; never change Magento or extension files; every feature has its own setting; any failure must leave the page loading the normal way.

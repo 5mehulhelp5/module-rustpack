@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\Framework\View\Layout\Generic">
+        <plugin name="storeframeRustpackGridBuild" type="Storeframe\Rustpack\Plugin\GridDataOnce" sortOrder="1000"/>
+    </type>
+    <type name="Magento\Ui\Component\Listing">
+        <plugin name="storeframeRustpackGridDataOnce" type="Storeframe\Rustpack\Plugin\GridDataOnce" sortOrder="1000"/>
+    </type>
+    <type name="Storeframe\Rustpack\Plugin\GridDataOnce">
+        <arguments>
+            <argument name="selfCheck" xsi:type="object">Storeframe\Rustpack\Model\SelfCheck\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustpack\Observer\GuardPrerender">
+        <arguments>
+            <argument name="authSession" xsi:type="object">Magento\Backend\Model\Auth\Session\Proxy</argument>
+            <argument name="layout" xsi:type="object">Magento\Framework\View\LayoutInterface\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Magento\Framework\App\FrontControllerInterface">
+        <plugin name="storeframeRustpackPrerenderSnapshot" type="Storeframe\Rustpack\Plugin\PrerenderSnapshot" sortOrder="-1000"/>
+    </type>
+    <type name="Storeframe\Rustpack\Plugin\PrerenderSnapshot">
+        <arguments>
+            <argument name="selfCheck" xsi:type="object">Storeframe\Rustpack\Model\SelfCheck\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustpack\Model\PrerenderMessages">
+        <arguments>
+            <argument name="messageManager" xsi:type="object">Magento\Framework\Message\ManagerInterface\Proxy</argument>
+        </arguments>
+    </type>
+</config>

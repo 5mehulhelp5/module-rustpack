@@ -1,0 +1,8 @@
+<page layout="admin-1column">
+    <update handle="vendor_page_form"/>
+    <body>
+        <referenceContainer name="content">
+            <block class="Vendor\Page\Block\Page" name="page.block"/>
+        </referenceContainer>
+    </body>
+</page>
