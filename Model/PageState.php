@@ -15,12 +15,16 @@ class PageState implements ResetAfterRequestInterface
     /** @var array<string, mixed>|null */
     private ?array $page = null;
 
+    /** @var bool */
     private bool $placed = false;
 
     /**
-     * @param array<string, mixed> $page context, store, page (manifest key), bundles (id => ids),
+     * Stores what the injection wrote into the page.
+     *
+     * @param array<string,mixed> $page context, store, page (manifest key), bundles (id => ids),
      *     requirejs / config (file names below the context), fallback (path below the context),
      *     fallbackTag (the rendered script tag)
+     * @return void
      */
     public function set(array $page): void
     {
@@ -29,6 +33,8 @@ class PageState implements ResetAfterRequestInterface
     }
 
     /**
+     * What the injection wrote into the page, or null.
+     *
      * @return array<string, mixed>|null
      */
     public function get(): ?array
@@ -36,7 +42,11 @@ class PageState implements ResetAfterRequestInterface
         return $this->page;
     }
 
-    /** True once: the fallback tag is written into the head a single time. */
+    /**
+     * True once: the fallback tag is written into the head a single time.
+     *
+     * @return bool
+     */
     public function claimPlacement(): bool
     {
         if ($this->page === null || $this->placed) {
@@ -45,6 +55,9 @@ class PageState implements ResetAfterRequestInterface
         return $this->placed = true;
     }
 
+    /**
+     * @inheritdoc
+     */
     public function _resetState(): void
     {
         $this->page = null;

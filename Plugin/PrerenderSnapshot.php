@@ -21,6 +21,12 @@ use Storeframe\Rustpack\Model\SelfCheck;
  */
 class PrerenderSnapshot
 {
+    /**
+     * @param SelfCheck $selfCheck
+     * @param PrerenderGuard $guard
+     * @param PrerenderMessages $messages
+     * @param LoggerInterface $logger
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly PrerenderGuard $guard,
@@ -29,6 +35,13 @@ class PrerenderSnapshot
     ) {
     }
 
+    /**
+     * Remember the waiting messages of a prerender request before the front controller dispatches it.
+     *
+     * @param FrontControllerInterface $subject
+     * @param RequestInterface $request
+     * @return void
+     */
     public function beforeDispatch(FrontControllerInterface $subject, RequestInterface $request): void
     {
         try {
@@ -36,7 +49,9 @@ class PrerenderSnapshot
                 return;
             }
             $header = static fn(string $name): ?string => is_string($v = $request->getHeader($name)) ? $v : null;
-            if ($this->guard->isPrerender($header('Sec-Purpose'), $header('Sec-Fetch-Dest')) && $this->selfCheck->isPrerenderEnabled()) {
+            if ($this->guard->isPrerender($header('Sec-Purpose'), $header('Sec-Fetch-Dest'))
+                && $this->selfCheck->isPrerenderEnabled()
+            ) {
                 $this->messages->snapshot();
             }
         } catch (\Throwable $e) {
@@ -45,6 +60,9 @@ class PrerenderSnapshot
     }
 
     /**
+     * Settle the remembered messages after the front controller dispatched the request.
+     *
+     * @param FrontControllerInterface $subject
      * @param mixed $result
      * @return mixed
      */

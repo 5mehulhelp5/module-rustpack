@@ -32,7 +32,8 @@ class ResponseCheck
     /** Elements whose content is text, never markup. */
     private const RAW_TEXT = '~<!--|</head(?=[\s/>])|<(script|style|textarea|title)(?=[\s/>])~i';
 
-    private const ATTRIBUTE = '~\G[\s/]*+(?:(>)|([^\s"\'<>/=]++)(?:\s*+=\s*+(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\'<>`]++)))?+)~';
+    private const ATTRIBUTE = '~\G[\s/]*+(?:(>)|([^\s"\'<>/=]++)'
+        . '(?:\s*+=\s*+(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\'<>`]++)))?+)~';
 
     /** An inline script that replaces the RequireJS loader. */
     private const LOADER_REPLACED = '~\b(?:require|requirejs|context)\s*\.\s*load\s*=(?!=)~';
@@ -43,8 +44,11 @@ class ResponseCheck
     /**
      * The script elements of a page, in order.
      *
-     * @return array{scripts: list<array{start: int, end: int, attrs: array<string, string>, text: string}>, headEnd: int}
-     *     headEnd: offset of the first `</head`, or -1
+     * @param string $html
+     * @return array{
+     *     scripts: list<array{start: int, end: int, attrs: array<string, string>, text: string}>,
+     *     headEnd: int
+     * } headEnd: offset of the first `</head`, or -1
      */
     public function scripts(string $html): array
     {
@@ -69,7 +73,7 @@ class ResponseCheck
                 $pos = $at + 6;
                 continue;
             }
-            $name = strtolower($m[1][0]);
+            $name = strtolower($m[1][0] ?? '');
             $tag = $this->attributes($html, $at + 1 + strlen($name));
             if ($tag === null) {
                 $pos = $at + 1 + strlen($name);
@@ -81,7 +85,12 @@ class ResponseCheck
             $gt = $close === false ? false : strpos($html, '>', $close);
             $end = $gt === false ? strlen($html) : $gt + 1;
             if ($name === 'script') {
-                $scripts[] = ['start' => $at, 'end' => $end, 'attrs' => $attrs, 'text' => substr($html, $open, $textEnd - $open)];
+                $scripts[] = [
+                    'start' => $at,
+                    'end' => $end,
+                    'attrs' => $attrs,
+                    'text' => substr($html, $open, $textEnd - $open)
+                ];
             }
             $pos = $end;
         }
@@ -91,6 +100,8 @@ class ResponseCheck
     /**
      * The attributes of a start tag from `$pos` (just behind the tag name) and the offset behind its `>`.
      *
+     * @param string $html
+     * @param int $pos
      * @return array{0: array<string, string>, 1: int}|null null when the tag is malformed
      */
     private function attributes(string $html, int $pos): ?array
@@ -112,10 +123,12 @@ class ResponseCheck
     /**
      * Null when rustpack's output is intact, otherwise one of REASONS.
      *
-     * @param array<string, string[]> $bundles the `bundles` map the injection wrote
+     * @param string $html
+     * @param array<string,string[]> $bundles the `bundles` map the injection wrote
      * @param string $requirejs the RequireJS file below the static context (`requirejs/require.min.js`)
      * @param string $fallback the fallback file below the static context
      * @param string $config the RequireJS config file below the static context (`requirejs-config.min.js`)
+     * @return string|null
      */
     public function problem(string $html, array $bundles, string $requirejs, string $fallback, string $config): ?string
     {
@@ -149,7 +162,8 @@ class ResponseCheck
         $got = $this->bundles($scripts[$own]['text']);
         // the usual case is the very text that was written; only a rewritten one is decoded and compared
         if ($got === null || ($got !== json_encode($bundles, self::JSON_FLAGS)
-            && (!is_array($decoded = json_decode($got, true)) || $decoded != json_decode((string) json_encode($bundles), true)))
+            && (!is_array($decoded = json_decode($got, true))
+                || $decoded != json_decode((string) json_encode($bundles), true)))
         ) {
             return 'bundles-changed';
         }
@@ -161,7 +175,8 @@ class ResponseCheck
         }
         $var = false;
         for ($i = 0; $i <= $own && !$var; $i++) {
-            $var = $this->executes($scripts[$i]) && preg_match('~\bvar\s+require\s*=(?!=)~', $scripts[$i]['text']) === 1;
+            $var = $this->executes($scripts[$i])
+                && preg_match('~\bvar\s+require\s*=(?!=)~', $scripts[$i]['text']) === 1;
         }
         if (!$var) {
             return 'require-var-missing';
@@ -200,7 +215,8 @@ class ResponseCheck
     /**
      * A classic script: no `type`, or `text/javascript`.
      *
-     * @param array{attrs: array<string, string>} $script
+     * @param array{attrs:array<string,string>} $script
+     * @return bool
      */
     private function classic(array $script): bool
     {
@@ -210,18 +226,26 @@ class ResponseCheck
     /**
      * An inline script the browser runs (a classic or module script, not a data block or template).
      *
-     * @param array{attrs: array<string, string>} $script
+     * @param array{attrs:array<string,string>} $script
+     * @return bool
      */
     private function executes(array $script): bool
     {
         return !isset($script['attrs']['src'])
-            && in_array(strtolower(trim($script['attrs']['type'] ?? '')), ['', 'text/javascript', 'application/javascript', 'module'], true);
+            && in_array(
+                strtolower(trim($script['attrs']['type'] ?? '')),
+                ['', 'text/javascript', 'application/javascript', 'module'],
+                true
+            );
     }
 
     /**
      * The `bundles` map inside rustpack's inline script: the JSON object behind the first
      * `"bundles":`, cut out by counting braces outside strings. No JavaScript is parsed; a script
      * rewritten so that the map cannot be cut out gives null.
+     *
+     * @param string $text
+     * @return string|null
      */
     private function bundles(string $text): ?string
     {
@@ -235,9 +259,7 @@ class ResponseCheck
         for ($i = $start + strcspn($text, '"{}', $start); $i < $n; $i += 1 + strcspn($text, '"{}', $i + 1)) {
             $ch = $text[$i];
             if ($ch === '"') {
-                for ($i += 1 + strcspn($text, '"\\', $i + 1); $i < $n && $text[$i] === '\\'; $i += 2 + strcspn($text, '"\\', min($n, $i + 2))) {
-                    continue;
-                }
+                $i = $this->stringEnd($text, $i, $n);
             } elseif ($ch === '{') {
                 $depth++;
             } elseif (--$depth === 0) {
@@ -245,5 +267,24 @@ class ResponseCheck
             }
         }
         return null;
+    }
+
+    /**
+     * The offset of the quote that closes the JSON string opened at `$quote`, or `$n` when the text ends first.
+     *
+     * A backslash skips the next character.
+     *
+     * @param string $text
+     * @param int $quote
+     * @param int $n
+     * @return int
+     */
+    private function stringEnd(string $text, int $quote, int $n): int
+    {
+        $i = $quote + 1 + strcspn($text, '"\\', $quote + 1);
+        while ($i < $n && $text[$i] === '\\') {
+            $i += 2 + strcspn($text, '"\\', min($n, $i + 2));
+        }
+        return $i;
     }
 }

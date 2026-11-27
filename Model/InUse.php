@@ -34,9 +34,20 @@ class InUse
     private const ADMIN = 'adminhtml';
     private const STOREFRONT = 'frontend';
 
-    /** Why the last answer was "not known". */
+    /**
+     * Why the last answer was "not known".
+     *
+     * @var string
+     */
     private string $why = '';
 
+    /**
+     * @param ScopeConfigInterface $scopeConfig
+     * @param StoreManagerInterface $storeManager
+     * @param ResourceConnection $resource
+     * @param ThemeProviderInterface $themeProvider
+     * @param DesignInterface $design
+     */
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly StoreManagerInterface $storeManager,
@@ -50,6 +61,7 @@ class InUse
      * The themes (`Vendor/theme`) and languages in use in an area, as keys; null when not known.
      * `themes` null means every deployed theme of the area (the admin).
      *
+     * @param string $area
      * @return array{themes: array<string, true>|null, locales: array<string, true>}|null
      */
     public function of(string $area): ?array
@@ -72,7 +84,11 @@ class InUse
         return $use;
     }
 
-    /** Why the last `of()` answered null. */
+    /**
+     * Why the last `of()` answered null.
+     *
+     * @return string
+     */
     public function why(): string
     {
         return $this->why;
@@ -90,6 +106,8 @@ class InUse
     }
 
     /**
+     * The storefront themes and languages of every store view and of the design data.
+     *
      * @return array{themes: array<string, true>, locales: array<string, true>}|null
      */
     private function storefront(): ?array
@@ -99,7 +117,11 @@ class InUse
         foreach ($this->storeManager->getStores() as $store) {
             $id = $store->getId();
             $themes[] = $this->design->getConfigurationDesignTheme(self::STOREFRONT, ['store' => $id]);
-            $exceptions = $this->scopeConfig->getValue('design/theme/ua_regexp', ScopeInterface::SCOPE_STORE, $id);
+            $exceptions = $this->scopeConfig->getValue(
+                'design/theme/ua_regexp',
+                ScopeInterface::SCOPE_STORE,
+                $id
+            );
             if (is_string($exceptions) && $exceptions !== '') {
                 $exceptions = json_decode($exceptions, true);
                 if (!is_array($exceptions)) {
@@ -110,7 +132,11 @@ class InUse
             foreach ((array) $exceptions as $exception) {
                 $themes[] = is_array($exception) ? ($exception['value'] ?? null) : null;
             }
-            $locales[(string) $this->scopeConfig->getValue('general/locale/code', ScopeInterface::SCOPE_STORE, $id)] = true;
+            $locales[(string) $this->scopeConfig->getValue(
+                'general/locale/code',
+                ScopeInterface::SCOPE_STORE,
+                $id
+            )] = true;
         }
         $themes = $this->paths(array_merge($themes, $this->designsInData()), self::STOREFRONT);
         unset($locales['']);
@@ -118,6 +144,8 @@ class InUse
     }
 
     /**
+     * The admin languages: the default one and the interface language of every active admin user.
+     *
      * @return array{themes: null, locales: array<string, true>}
      */
     private function admin(): array
@@ -126,7 +154,9 @@ class InUse
         $connection = $this->resource->getConnection();
         $users = $this->resource->getTableName('admin_user');
         if ($connection->isTableExists($users)) {
-            foreach ($connection->fetchCol($connection->select()->distinct()->from($users, ['interface_locale'])->where('is_active = ?', 1)) as $locale) {
+            foreach ($connection->fetchCol(
+                $connection->select()->distinct()->from($users, ['interface_locale'])->where('is_active = ?', 1)
+            ) as $locale) {
                 $locales[(string) $locale] = true;
             }
         }
@@ -135,8 +165,10 @@ class InUse
     }
 
     /**
-     * Theme ids that data may put a storefront page on: scheduled design changes, and the custom
-     * design of a CMS page, a category or a product (every entity type that has the attribute).
+     * Theme ids that data may put a storefront page on.
+     *
+     * Scheduled design changes, and the custom design of a CMS page, a category or a product
+     * (every entity type that has the attribute).
      *
      * @return array<int, mixed>
      */
@@ -150,7 +182,9 @@ class InUse
         }
         $table = $this->resource->getTableName('cms_page');
         if ($connection->isTableExists($table) && $connection->tableColumnExists($table, 'custom_theme')) {
-            $ids[] = $connection->fetchCol($connection->select()->distinct()->from($table, ['custom_theme'])->where('custom_theme IS NOT NULL'));
+            $ids[] = $connection->fetchCol(
+                $connection->select()->distinct()->from($table, ['custom_theme'])->where('custom_theme IS NOT NULL')
+            );
         }
         $attributes = $this->resource->getTableName('eav_attribute');
         $types = $this->resource->getTableName('eav_entity_type');
@@ -162,13 +196,18 @@ class InUse
                     ->where('a.attribute_code = ?', 'custom_design')
             );
             foreach ($rows as $row) {
-                if (!preg_match('#^[a-z0-9_]+\z#', (string) $row['entity_table']) || !preg_match('#^[a-z]+\z#', (string) $row['backend_type']) || $row['backend_type'] === 'static') {
+                if (!preg_match('#^[a-z0-9_]+\z#', (string) $row['entity_table'])
+                    || !preg_match('#^[a-z]+\z#', (string) $row['backend_type'])
+                    || $row['backend_type'] === 'static'
+                ) {
                     continue;
                 }
                 $table = $this->resource->getTableName($row['entity_table'] . '_' . $row['backend_type']);
                 if ($connection->isTableExists($table)) {
                     $ids[] = $connection->fetchCol(
-                        $connection->select()->distinct()->from($table, ['value'])->where('attribute_id = ?', (int) $row['attribute_id'])->where('value IS NOT NULL')
+                        $connection->select()->distinct()->from($table, ['value'])
+                            ->where('attribute_id = ?', (int) $row['attribute_id'])
+                            ->where('value IS NOT NULL')
                     );
                 }
             }
@@ -181,13 +220,17 @@ class InUse
      * as the configuration stores them. An id that names no theme of the area is left out; a value
      * that is neither an id nor a theme path is not understood, and the whole answer is "not known".
      *
-     * @param array<int, mixed> $themes
+     * @param array<int,mixed> $themes
+     * @param string $area
      * @return array<string, true>
      */
     private function paths(array $themes, string $area): array
     {
         $paths = [];
-        foreach (array_unique(array_filter(array_map('strval', array_filter($themes, 'is_scalar')), static fn(string $t): bool => $t !== '')) as $theme) {
+        foreach (array_unique(array_filter(
+            array_map('strval', array_filter($themes, 'is_scalar')),
+            static fn(string $t): bool => $t !== ''
+        )) as $theme) {
             if (ctype_digit($theme)) {
                 $model = $this->themeProvider->getThemeById((int) $theme);
                 if ((string) $model->getArea() !== $area) {

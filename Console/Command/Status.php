@@ -27,6 +27,14 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 class Status extends Command
 {
+    /**
+     * @param SelfCheck $selfCheck
+     * @param Binary $binary
+     * @param Filesystem $filesystem
+     * @param ErrorCounter $errorCounter
+     * @param StepBack $stepBack
+     * @param StoreManagerInterface $storeManager
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly Binary $binary,
@@ -38,6 +46,9 @@ class Status extends Command
         parent::__construct();
     }
 
+    /**
+     * @inheritdoc
+     */
     protected function configure(): void
     {
         $this->setName('rustpack:status')
@@ -45,23 +56,29 @@ class Status extends Command
         parent::configure();
     }
 
+    /**
+     * @inheritdoc
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $binProblem = $this->binary->problem();
         $output->writeln('binary:   ' . $this->binary->path());
-        $output->writeln('version:  ' . ($this->binary->version() ?? 'unavailable') . ' (accepted: ' . Binary::ACCEPTED_VERSION . ')');
+        $output->writeln('version:  ' . ($this->binary->version() ?? 'unavailable')
+            . ' (accepted: ' . Binary::ACCEPTED_VERSION . ')');
         $output->writeln('binary check: ' . ($binProblem ?? 'ok'));
         $settings = $this->selfCheck->settingsProblem();
-        $output->writeln('settings: ' . ($settings ?? 'ok (production mode, JS bundling off, JS merging off, static signing on)'));
+        $output->writeln('settings: '
+            . ($settings ?? 'ok (production mode, JS bundling off, JS merging off, static signing on)'));
         $enabled = $this->selfCheck->isAdminEnabled();
         $output->writeln('admin switch (rustpack/admin/enabled): ' . ($enabled ? 'on' : 'off'));
         $output->writeln('deployed_version.txt: ' . $this->selfCheck->deployedVersion());
         $switches = $this->selfCheck->switches();
-        $output->writeln('behaviour switches (rustpack/admin/<name>, act after a static content deploy): ' . implode(', ', array_map(
-            static fn(string $n, bool $on): string => $n . ' ' . ($on ? 'on' : 'off'),
-            array_keys($switches),
-            array_values($switches)
-        )));
+        $output->writeln('behaviour switches (rustpack/admin/<name>, act after a static content deploy): '
+            . implode(', ', array_map(
+                static fn(string $n, bool $on): string => $n . ' ' . ($on ? 'on' : 'off'),
+                array_keys($switches),
+                array_values($switches)
+            )));
         foreach ($this->runtimeLines() as $line) {
             $output->writeln($line);
         }
@@ -74,7 +91,12 @@ class Status extends Command
             $c = $this->selfCheck->context($context, false);
             if (!empty($c['ok'])) {
                 $ready++;
-                $output->writeln(sprintf('  %s: ready (core %d modules, %d handle bundles)', $context, count($c['core']['modules']), count($c['handles'])));
+                $output->writeln(sprintf(
+                    '  %s: ready (core %d modules, %d handle bundles)',
+                    $context,
+                    count($c['core']['modules']),
+                    count($c['handles'])
+                ));
                 foreach ($this->transformLines($c, $switches) as $line) {
                     $output->writeln('    ' . $line);
                 }
@@ -93,7 +115,13 @@ class Status extends Command
         } else {
             $verdict = 'READY, switched OFF';
         }
-        $output->writeln(sprintf('result: %s (%d of %d admin theme/locale contexts ready%s)', $verdict, $ready, $total, $unused ? sprintf(', %d not in use', $unused) : ''));
+        $output->writeln(sprintf(
+            'result: %s (%d of %d admin theme/locale contexts ready%s)',
+            $verdict,
+            $ready,
+            $total,
+            $unused ? sprintf(', %d not in use', $unused) : ''
+        ));
         $day = $this->errorCounter->day(gmdate('Ymd'));
         $events = $day['events'];
         ksort($events);
@@ -116,6 +144,8 @@ class Status extends Command
     }
 
     /**
+     * The storefront lines of the status output.
+     *
      * The storefront: build switch, the switch and exclusion list per store view, the self-check
      * of every deployed storefront theme/locale and the step-backs of this deploy.
      *
@@ -123,7 +153,8 @@ class Status extends Command
      */
     private function storefrontLines(): array
     {
-        $lines = ['storefront build switch (' . SelfCheck::XML_STOREFRONT_BUILD . ', acts at a static content deploy): '
+        $lines = ['storefront build switch (' . SelfCheck::XML_STOREFRONT_BUILD
+            . ', acts at a static content deploy): '
             . ($this->selfCheck->storefrontBuildSwitch() ? 'on' : 'off')];
         $anyOn = false;
         try {
@@ -132,9 +163,13 @@ class Status extends Command
                 $anyOn = $anyOn || $on;
                 $excluded = $this->selfCheck->excludedHandles($store->getId());
                 $settings = $this->selfCheck->storefrontSettingsProblem($store->getId());
-                $lines[] = sprintf('  store view %s (' . SelfCheck::XML_STOREFRONT_ENABLED . '): %s%s%s', $store->getCode(), $on ? 'on' : 'off',
+                $lines[] = sprintf(
+                    '  store view %s (' . SelfCheck::XML_STOREFRONT_ENABLED . '): %s%s%s',
+                    $store->getCode(),
+                    $on ? 'on' : 'off',
                     $excluded ? '; page types without bundles: ' . implode(', ', $excluded) : '',
-                    $settings !== null ? '; no bundles on this store view: ' . $settings : '');
+                    $settings !== null ? '; no bundles on this store view: ' . $settings : ''
+                );
             }
         } catch (\Throwable $e) {
             $lines[] = '  store views not readable (' . substr($e->getMessage(), 0, 120) . ')';
@@ -148,9 +183,16 @@ class Status extends Command
             $c = $this->selfCheck->context($context, false);
             if (!empty($c['ok'])) {
                 $ready++;
-                $lines[] = sprintf('  %s: ready (core %d modules, %d handle bundles)%s%s', $context, count($c['core']['modules']), count($c['handles']),
+                $lines[] = sprintf(
+                    '  %s: ready (core %d modules, %d handle bundles)%s%s',
+                    $context,
+                    count($c['core']['modules']),
+                    count($c['handles']),
                     empty($c['fallback']) ? '; fallback.js not deployed, pages load the normal way' : '',
-                    $this->selfCheck->stamped($context) ? '' : '; ' . SelfCheck::REASON_NOT_VERIFIED . ', pages load the normal way');
+                    $this->selfCheck->stamped($context)
+                        ? ''
+                        : '; ' . SelfCheck::REASON_NOT_VERIFIED . ', pages load the normal way'
+                );
             } elseif (($c['reason'] ?? null) === SelfCheck::REASON_NO_REQUIREJS) {
                 $none++;
                 $lines[] = sprintf('  %s: %s, no bundles', $context, SelfCheck::REASON_NO_REQUIREJS);
@@ -161,16 +203,30 @@ class Status extends Command
                 $lines[] = sprintf('  %s: not ready: %s', $context, (string) ($c['reason'] ?? '?'));
             }
         }
-        $lines[] = sprintf('storefront: %s (%d of %d storefront theme/locale contexts ready, %d without RequireJS%s)',
-            $ready === 0 ? 'NOT BUILT' : ($anyOn ? 'READY, switched ON for at least one store view' : 'READY, switched OFF'), $ready, $total, $none,
-            $unused ? sprintf(', %d not in use', $unused) : '');
+        $lines[] = sprintf(
+            'storefront: %s (%d of %d storefront theme/locale contexts ready, %d without RequireJS%s)',
+            $ready === 0
+                ? 'NOT BUILT'
+                : ($anyOn ? 'READY, switched ON for at least one store view' : 'READY, switched OFF'),
+            $ready,
+            $total,
+            $none,
+            $unused ? sprintf(', %d not in use', $unused) : ''
+        );
         $records = $this->stepBack->records();
         ksort($records);
         $lines[] = sprintf('storefront step-backs since this deploy: %d', count($records));
         foreach ($records as $id => $r) {
             [$store, $context, $key] = explode('|', $id, 3) + ['', '', ''];
-            $lines[] = sprintf('  store view %s, %s, page type %s: %s (%d times, first %s UTC)', $store, $context, $key, $r['reason'], $r['count'],
-                gmdate('Y-m-d H:i', $r['first']));
+            $lines[] = sprintf(
+                '  store view %s, %s, page type %s: %s (%d times, first %s UTC)',
+                $store,
+                $context,
+                $key,
+                $r['reason'],
+                $r['count'],
+                gmdate('Y-m-d H:i', $r['first'])
+            );
         }
         return $lines;
     }
@@ -182,16 +238,21 @@ class Status extends Command
      */
     private function runtimeLines(): array
     {
-        $state = fn(bool $switch): string => !$switch ? 'off' : ($this->selfCheck->isAdminEnabled() ? 'on' : 'inactive (rustpack disabled)');
+        $state = fn(bool $switch): string => !$switch
+            ? 'off'
+            : ($this->selfCheck->isAdminEnabled() ? 'on' : 'inactive (rustpack disabled)');
         return [
-            'loading order, page first (' . SelfCheck::XML_PAINT_FIRST . '): ' . $state($this->selfCheck->paintFirstSwitch()),
-            'next page prepared ahead of the click (' . SelfCheck::XML_PRERENDER . '): ' . $state($this->selfCheck->prerenderSwitch()),
+            'loading order, page first (' . SelfCheck::XML_PAINT_FIRST . '): '
+                . $state($this->selfCheck->paintFirstSwitch()),
+            'next page prepared ahead of the click (' . SelfCheck::XML_PRERENDER . '): '
+                . $state($this->selfCheck->prerenderSwitch()),
         ];
     }
 
     /**
      * Every deployed theme/locale of an area as `<area>/<Vendor>/<theme>/<locale>`.
      *
+     * @param string $area
      * @return string[]
      */
     private function contexts(string $area = 'adminhtml'): array
@@ -200,7 +261,8 @@ class Status extends Command
         $contexts = [];
         foreach ((array) glob($static->getAbsolutePath($area) . '/*/*/*', GLOB_ONLYDIR) as $dir) {
             $dir = (string) $dir;
-            $contexts[] = $area . '/' . basename(dirname($dir, 2)) . '/' . basename(dirname($dir)) . '/' . basename($dir);
+            $contexts[] = $area . '/' . basename(dirname($dir, 2)) . '/' . basename(dirname($dir))
+                . '/' . basename($dir);
         }
         return $contexts;
     }
@@ -208,8 +270,8 @@ class Status extends Command
     /**
      * One line per behaviour feature that is switched on now or was applied by the deploy.
      *
-     * @param array<string, mixed> $c
-     * @param array<string, bool> $switches
+     * @param array<string,mixed> $c
+     * @param array<string,bool> $switches
      * @return string[]
      */
     private function transformLines(array $c, array $switches): array
@@ -223,11 +285,13 @@ class Status extends Command
                 continue;
             }
             if ($this->selfCheck->transformActive($c, $name)) {
-                $lines[] = $name . ': active' . ($t['bundles'] ? ' (bundles: ' . implode(', ', $t['bundles']) . ')' : '');
+                $lines[] = $name . ': active'
+                    . ($t['bundles'] ? ' (bundles: ' . implode(', ', $t['bundles']) . ')' : '');
             } elseif ($on && $applied && !$this->selfCheck->isAdminEnabled()) {
                 $lines[] = $name . ': inactive (rustpack disabled)';
             } elseif ($applied && !$on) {
-                $lines[] = $name . ': switched off after the deploy; its bundles (' . (implode(', ', $t['bundles']) ?: 'none') . ') are not used until the next deploy';
+                $lines[] = $name . ': switched off after the deploy; its bundles ('
+                    . (implode(', ', $t['bundles']) ?: 'none') . ') are not used until the next deploy';
             } elseif (!is_array($t)) {
                 $lines[] = $name . ': not active: this deploy predates the feature; takes effect after the next deploy';
             } elseif (empty($t['on'])) {

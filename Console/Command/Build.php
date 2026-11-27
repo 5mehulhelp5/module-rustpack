@@ -21,11 +21,19 @@ class Build extends Command
 {
     private const JOBS = 'jobs';
 
+    /**
+     * Constructor.
+     *
+     * @param BuildBundles $buildBundles
+     */
     public function __construct(private readonly BuildBundles $buildBundles)
     {
         parent::__construct();
     }
 
+    /**
+     * @inheritdoc
+     */
     protected function configure(): void
     {
         $this->setName('rustpack:build')
@@ -34,6 +42,9 @@ class Build extends Command
         parent::configure();
     }
 
+    /**
+     * @inheritdoc
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $this->buildBundles->build([self::JOBS => (int) $input->getOption(self::JOBS)], true);

@@ -21,6 +21,11 @@ class StorefrontPage
     private const CACHE_LIFETIME = 86400;
     private const LOCK_NAME = 'storeframe_rustpack_page';
 
+    /**
+     * @param SelfCheck $selfCheck
+     * @param CacheInterface $cache
+     * @param LockManagerInterface $lockManager
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly CacheInterface $cache,
@@ -33,7 +38,8 @@ class StorefrontPage
      * 'selected' => [manifest key => bundle]] with `core` first, then the page's handles that have
      * a bundle, in the page's order; null when the page gets no bundles.
      *
-     * @param array<int, mixed> $handles the page's layout handles
+     * @param string $context
+     * @param array<int,mixed> $handles the page's layout handles
      * @return array<string, mixed>|null
      */
     public function get(string $context, array $handles): ?array
@@ -54,6 +60,8 @@ class StorefrontPage
     /**
      * Builds and stores the index ($keys null) or one page entry, one request at a time.
      *
+     * @param string $base
+     * @param string $context
      * @param string[]|null $keys
      * @return array<string, mixed>|null
      */
@@ -67,10 +75,16 @@ class StorefrontPage
             if ($full === null) {
                 $full = $this->selfCheck->verifiedContext($context);
                 $this->write('f|' . $base, $full);
-                $this->write('i|' . $base, ['ok' => !empty($full['ok']), 'handles' => array_map('strval', array_keys((array) ($full['handles'] ?? [])))]);
+                $this->write('i|' . $base, [
+                    'ok' => !empty($full['ok']),
+                    'handles' => array_map('strval', array_keys((array) ($full['handles'] ?? [])))
+                ]);
             }
             if ($keys === null) {
-                return ['ok' => !empty($full['ok']), 'handles' => array_map('strval', array_keys((array) ($full['handles'] ?? [])))];
+                return [
+                    'ok' => !empty($full['ok']),
+                    'handles' => array_map('strval', array_keys((array) ($full['handles'] ?? [])))
+                ];
             }
             if (empty($full['ok'])) {
                 return null;
@@ -91,20 +105,32 @@ class StorefrontPage
     }
 
     /**
+     * The cached entry stored under $id, or null.
+     *
+     * @param string $id
      * @return array<string, mixed>|null
      */
     private function read(string $id): ?array
     {
-        $raw = $this->cache->load(self::CACHE_PREFIX . hash('sha256', $id));
-        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        $raw = (string) $this->cache->load(self::CACHE_PREFIX . hash('sha256', $id));
+        $data = $raw !== '' ? json_decode($raw, true) : null;
         return is_array($data) ? $data : null;
     }
 
     /**
-     * @param array<string, mixed> $data
+     * Stores $data in the cache under $id.
+     *
+     * @param string $id
+     * @param array<string,mixed> $data
+     * @return void
      */
     private function write(string $id, array $data): void
     {
-        $this->cache->save((string) json_encode($data), self::CACHE_PREFIX . hash('sha256', $id), [], self::CACHE_LIFETIME);
+        $this->cache->save(
+            (string) json_encode($data),
+            self::CACHE_PREFIX . hash('sha256', $id),
+            [],
+            self::CACHE_LIFETIME
+        );
     }
 }

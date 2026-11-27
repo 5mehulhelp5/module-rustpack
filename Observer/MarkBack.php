@@ -19,18 +19,28 @@ use Storeframe\Rustpack\Model\SelfCheck;
  */
 class MarkBack implements ObserverInterface
 {
-    private const NAVIGATION = '#^\s*(?:(?:window\.)?location\.href\s*=\s*|setLocation\(\s*)\'([^\'\\\\<>\s]+)\'\s*\)?\s*;?\s*\z#';
+    private const NAVIGATION = '#^\s*(?:(?:window\.)?location\.href\s*=\s*|setLocation\(\s*)'
+        . '\'([^\'\\\\<>\s]+)\'\s*\)?\s*;?\s*\z#';
 
+    /**
+     * @param SelfCheck $selfCheck
+     * @param SecureHtmlRenderer $secureRenderer
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly SecureHtmlRenderer $secureRenderer
     ) {
     }
 
+    /**
+     * @inheritdoc
+     */
     public function execute(Observer $observer): void
     {
         $block = $observer->getEvent()->getData('block');
-        if (!($block instanceof WidgetButton || $block instanceof UiButton) || !$this->selfCheck->isPrerenderEnabled()) {
+        if (!($block instanceof WidgetButton || $block instanceof UiButton)
+            || !$this->selfCheck->isPrerenderEnabled()
+        ) {
             return;
         }
         try {
@@ -39,10 +49,18 @@ class MarkBack implements ObserverInterface
             ) {
                 return;
             }
-            $json = json_encode($m[1], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+            $json = json_encode(
+                $m[1],
+                JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR
+            );
             $transport = $observer->getEvent()->getData('transport');
             $transport->setData('html', (string) $transport->getData('html')
-                . $this->secureRenderer->renderTag('script', ['type' => 'application/json', 'data-rustpack' => 'back'], $json, false));
+                . $this->secureRenderer->renderTag(
+                    'script',
+                    ['type' => 'application/json', 'data-rustpack' => 'back'],
+                    $json,
+                    false
+                ));
         } catch (\Throwable $e) {
             return; // no mark: the page is as without the switch
         }

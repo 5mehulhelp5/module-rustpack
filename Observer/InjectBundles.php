@@ -64,14 +64,34 @@ class InjectBundles implements ObserverInterface
     /** The Page Builder stage iframe is its own page with this handle; it reports through the parent. */
     private const STAGE_HANDLE = 'pagebuilder_stage_render';
     /** Modules that open the stage; a page whose bundles hold one of them may embed it. */
-    private const STAGE_OPENERS = ['Magento_PageBuilder/js/page-builder', 'Magento_PageBuilder/js/form/element/wysiwyg'];
+    private const STAGE_OPENERS = [
+        'Magento_PageBuilder/js/page-builder',
+        'Magento_PageBuilder/js/form/element/wysiwyg'
+    ];
     /** The configuration form; the controller sets `section` (the first allowed one when absent) before rendering. */
     private const CONFIG_HANDLE = 'adminhtml_system_config_edit';
     /** Magento_Csp's script that puts `integrity` on RequireJS script nodes (payment pages). */
     private const SRI_ASSET = 'Magento_Csp::js/sri.js';
-    /** Content type of the preload link assets: not one of Magento's own types, so they render after the head's CSS and scripts. */
+    /**
+     * Content type of the preload link assets: not one of Magento's own types, so they render after the
+     * head's CSS and scripts.
+     */
     private const PRELOAD_TYPE = 'preload';
 
+    /**
+     * @param SelfCheck $selfCheck
+     * @param PageConfig $pageConfig
+     * @param AssetRepository $assetRepository
+     * @param SecureHtmlRenderer $secureRenderer
+     * @param LoggerInterface $logger
+     * @param BackendUrl $backendUrl
+     * @param RequestInterface $request
+     * @param SubresourceIntegrityRepositoryPool $integrityRepositoryPool
+     * @param PageState $pageState
+     * @param StepBack $stepBack
+     * @param StoreManagerInterface $storeManager
+     * @param StorefrontPage $storefrontPage
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly PageConfig $pageConfig,
@@ -88,6 +108,9 @@ class InjectBundles implements ObserverInterface
     ) {
     }
 
+    /**
+     * @inheritdoc
+     */
     public function execute(Observer $observer): void
     {
         $block = $observer->getEvent()->getData('block');
@@ -109,6 +132,12 @@ class InjectBundles implements ObserverInterface
         }
     }
 
+    /**
+     * The markup to append after the `require.js` block, or null when a check does not hold.
+     *
+     * @param AbstractBlock $block
+     * @return string|null
+     */
     private function inject(AbstractBlock $block): ?string
     {
         $layout = $block->getLayout();
@@ -121,14 +150,21 @@ class InjectBundles implements ObserverInterface
         }
         // Same call the template uses for baseUrl: .../static/version<v>/<area>/<Vendor>/<theme>/<locale>/
         $baseUrl = (string) $block->getViewFileUrl('/');
-        if (!preg_match('#/(adminhtml|frontend)/([A-Za-z0-9_]+)/([A-Za-z0-9_.-]+)/([A-Za-z]{2,3}_[A-Za-z0-9]{2,4})/?$#', $baseUrl, $mm)) {
+        if (!preg_match(
+            '#/(adminhtml|frontend)/([A-Za-z0-9_]+)/([A-Za-z0-9_.-]+)/([A-Za-z]{2,3}_[A-Za-z0-9]{2,4})/?$#',
+            $baseUrl,
+            $mm
+        )) {
             return null;
         }
         $storefront = $mm[1] === self::STOREFRONT_AREA;
         if ($storefront ? !$this->selfCheck->isStorefrontEnabled() : !$this->selfCheck->isAdminEnabled()) {
             return null;
         }
-        if (($storefront ? $this->selfCheck->storefrontSettingsProblem() : $this->selfCheck->settingsProblem()) !== null) {
+        if (($storefront
+            ? $this->selfCheck->storefrontSettingsProblem()
+            : $this->selfCheck->settingsProblem()) !== null
+        ) {
             return null;
         }
         $context = $mm[1] . '/' . $mm[2] . '/' . $mm[3] . '/' . $mm[4];
@@ -177,8 +213,10 @@ class InjectBundles implements ObserverInterface
         $seen = [];
         $files = [];
         foreach ($selected as $bundle) {
-            if (!is_array($bundle) || !preg_match(SelfCheck::NAME_PATTERN, (string) $bundle['id']) || str_contains($bundle['id'], '..')
-                || !preg_match(SelfCheck::NAME_PATTERN, (string) ($bundle['file'] ?? '')) || str_contains((string) $bundle['file'], '/')
+            if (!is_array($bundle) || !preg_match(SelfCheck::NAME_PATTERN, (string) $bundle['id'])
+                || str_contains($bundle['id'], '..')
+                || !preg_match(SelfCheck::NAME_PATTERN, (string) ($bundle['file'] ?? ''))
+                || str_contains((string) $bundle['file'], '/')
             ) {
                 return null;
             }
@@ -209,11 +247,21 @@ class InjectBundles implements ObserverInterface
             return null;
         }
         if ($storefront) {
-            return $this->storefront($baseUrl, $context, $check, $bundles, $paths, $files, $this->pageKey($selected, $bundles));
+            return $this->storefront(
+                $baseUrl,
+                $context,
+                $check,
+                $bundles,
+                $paths,
+                $files,
+                $this->pageKey($selected, $bundles)
+            );
         }
         $relay = [];
         $stage = in_array(self::STAGE_HANDLE, $stale, true) ? null : ($check['handles'][self::STAGE_HANDLE] ?? null);
-        if (is_array($stage) && !isset($bundles[$stage['id']]) && array_intersect_key(array_flip(self::STAGE_OPENERS), $seen)) {
+        if (is_array($stage) && !isset($bundles[$stage['id']])
+            && array_intersect_key(array_flip(self::STAGE_OPENERS), $seen)
+        ) {
             foreach ($stage['modules'] as $id) {
                 if (!preg_match(SelfCheck::ID_PATTERN, $id) || str_contains($id, '..')) {
                     return null;
@@ -232,7 +280,10 @@ class InjectBundles implements ObserverInterface
         if (!empty($features['idle_prefetch']) && !empty($check['index'])) {
             // idle prefetch of the next deploy's bundles: this deploy and this page's manifest keys
             $data['v'] = (string) $check['version'];
-            $data['h'] = array_values(array_filter(array_keys($selected), static fn($k) => $k !== 'core' && isset($bundles[$selected[$k]['id']])));
+            $data['h'] = array_values(array_filter(
+                array_keys($selected),
+                static fn($k) => $k !== 'core' && isset($bundles[$selected[$k]['id']])
+            ));
         }
         $paintFirst = $this->selfCheck->isPaintFirstEnabled();
         if ($paintFirst) {
@@ -256,17 +307,32 @@ class InjectBundles implements ObserverInterface
                 if ($paintFirst) {
                     $href = $attrs['href'];
                     unset($attrs['href']);
-                    $this->pageConfig->addRemotePageAsset($href, self::PRELOAD_TYPE, ['attributes' => $attrs], 'rustpack-preload/' . $file);
+                    $this->pageConfig->addRemotePageAsset(
+                        $href,
+                        self::PRELOAD_TYPE,
+                        ['attributes' => $attrs],
+                        'rustpack-preload/' . $file
+                    );
                 } else {
                     // today's tag, attribute for attribute
-                    $html .= $this->secureRenderer->renderTag('link', ['rel' => 'preload', 'as' => 'script', 'fetchpriority' => 'high'] + $attrs, null, false);
+                    $html .= $this->secureRenderer->renderTag(
+                        'link',
+                        ['rel' => 'preload', 'as' => 'script', 'fetchpriority' => 'high'] + $attrs,
+                        null,
+                        false
+                    );
                 }
             }
         }
         return $html;
     }
 
-    /** The inline script: adds the page's bundles to `var require` and hands the data to fallback.js. */
+    /**
+     * The inline script: adds the page's bundles to `var require` and hands the data to fallback.js.
+     *
+     * @param string $json
+     * @return string
+     */
     private function script(string $json): string
     {
         return '(function(d){var r=window.require;'
@@ -278,8 +344,9 @@ class InjectBundles implements ObserverInterface
     /**
      * The manifest key a page counts under: its last handle bundle, else `core`.
      *
-     * @param array<string, mixed> $selected manifest key => bundle
-     * @param array<string, string[]> $bundles bundle id => ids written into the page
+     * @param array<string,mixed> $selected manifest key => bundle
+     * @param array<string,string[]> $bundles bundle id => ids written into the page
+     * @return string
      */
     private function pageKey(array $selected, array $bundles): string
     {
@@ -293,16 +360,29 @@ class InjectBundles implements ObserverInterface
     }
 
     /**
-     * The storefront page: marked inline script, marked fallback tag for Plugin/PlaceFallback,
+     * The storefront page.
+     *
+     * Marked inline script, marked fallback tag for Plugin/PlaceFallback,
      * preload links behind the page's own files, and the record for the final-response check.
      *
-     * @param array<string, mixed> $check
-     * @param array<string, string[]> $bundles
-     * @param array<string, string> $paths
+     * @param string $baseUrl
+     * @param string $context
+     * @param array<string,mixed> $check
+     * @param array<string,string[]> $bundles
+     * @param array<string,string> $paths
      * @param string[] $files
+     * @param string $page
+     * @return string|null
      */
-    private function storefront(string $baseUrl, string $context, array $check, array $bundles, array $paths, array $files, string $page): ?string
-    {
+    private function storefront(
+        string $baseUrl,
+        string $context,
+        array $check,
+        array $bundles,
+        array $paths,
+        array $files,
+        string $page
+    ): ?string {
         $requirejs = (string) ($check['requirejs'] ?? '');
         if ($requirejs === '' || empty($check['fallback'])) {
             return null;
@@ -316,7 +396,9 @@ class InjectBundles implements ObserverInterface
         $assets = $this->pageConfig->getAssetCollection();
         $sri = $assets->has(self::SRI_ASSET);
         $attrs = ['type' => 'text/javascript', 'src' => rtrim($baseUrl, '/') . '/' . $fallback];
-        $hash = $sri ? $this->integrityRepositoryPool->get($context)->getByPath($context . '/' . $fallback)?->getHash() : null;
+        $hash = $sri
+            ? $this->integrityRepositoryPool->get($context)->getByPath($context . '/' . $fallback)?->getHash()
+            : null;
         if (is_string($hash) && $hash !== '') {
             $attrs['integrity'] = $hash;
             $attrs['crossorigin'] = 'anonymous';
@@ -326,12 +408,22 @@ class InjectBundles implements ObserverInterface
             ['bundles' => $bundles, 'paths' => (object) $paths, 'ctx' => $context, 'g' => 1],
             ResponseCheck::JSON_FLAGS | JSON_THROW_ON_ERROR
         );
-        $html = $this->secureRenderer->renderTag('script', [ResponseCheck::MARKER => ResponseCheck::MARK_BUNDLES], $this->script($json), false);
+        $html = $this->secureRenderer->renderTag(
+            'script',
+            [ResponseCheck::MARKER => ResponseCheck::MARK_BUNDLES],
+            $this->script($json),
+            false
+        );
         if (!empty($check['features']['preload'])) {
             foreach ($this->preloads($baseUrl, $context, $files, $sri) as $file => $link) {
                 $href = $link['href'];
                 unset($link['href']);
-                $this->pageConfig->addRemotePageAsset($href, self::PRELOAD_TYPE, ['attributes' => $link], 'rustpack-preload/' . $file);
+                $this->pageConfig->addRemotePageAsset(
+                    $href,
+                    self::PRELOAD_TYPE,
+                    ['attributes' => $link],
+                    'rustpack-preload/' . $file
+                );
             }
         }
         $this->pageState->set([
@@ -354,7 +446,10 @@ class InjectBundles implements ObserverInterface
      * node; a bundle with no stored hash gets neither, as sri.js does. Otherwise the browser would
      * fetch it twice.
      *
+     * @param string $baseUrl
+     * @param string $context
      * @param string[] $files
+     * @param bool $sri
      * @return array<string, array<string, string>> file => attributes
      */
     private function preloads(string $baseUrl, string $context, array $files, bool $sri): array

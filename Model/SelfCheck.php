@@ -24,7 +24,10 @@ class SelfCheck
     /** Loading order: the page's own head files first, bundles run after the first paint. Default on. */
     public const XML_PAINT_FIRST = 'rustpack/admin/paint_first';
 
-    /** The browser prepares the next admin page ahead of the click (Speculation Rules) behind a server guard. Default on. */
+    /**
+     * The browser prepares the next admin page ahead of the click (Speculation Rules) behind a server guard.
+     * Default on.
+     */
     public const XML_PRERENDER = 'rustpack/admin/prerender';
 
     /** Storefront pages get the bundles; store-view scope, default on. */
@@ -41,7 +44,10 @@ class SelfCheck
 
     public const REASON_NO_REQUIREJS = 'no RequireJS on this theme';
 
-    /** The deploy's marker word for a theme or language no page is served on (Model/InUse); the deploy built no bundles for it. */
+    /**
+     * The deploy's marker word for a theme or language no page is served on (Model/InUse); the deploy built
+     * no bundles for it.
+     */
     public const SKIP_NOT_IN_USE = 'not-in-use';
 
     public const REASON_NOT_IN_USE = 'not in use, not built';
@@ -51,14 +57,18 @@ class SelfCheck
     /** Written at deploy next to a storefront manifest that passed the full check. */
     public const STAMP_FILE = 'verified.json';
 
-    /** The admin behaviour features (rustpack 0.5.0; `grid_rows_early` 0.7.0), each its own switch `rustpack/admin/<name>`, default on. */
+    /**
+     * The admin behaviour features (rustpack 0.5.0; `grid_rows_early` 0.7.0), each its own switch
+     * `rustpack/admin/<name>`, default on.
+     */
     public const TRANSFORMS = ['template_guard', 'grid_data_once', 'grid_rows_early', 'pagebuilder_on_open'];
 
     /** Bundle ids, file names and paths allowed into the page. */
     public const NAME_PATTERN = '#^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)*$#';
 
     /** Module ids allowed into the page: a name, or one plugin resource (`text!<name>`, template pack). */
-    public const ID_PATTERN = '#^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*!)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*\z#';
+    public const ID_PATTERN = '#^(?:[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*!)?'
+        . '[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)*\z#';
 
     private const CACHE_PREFIX = 'storeframe_rustpack_';
     private const CACHE_LIFETIME = 86400;
@@ -66,12 +76,27 @@ class SelfCheck
     /** @var array<string, array<string, mixed>> */
     private array $memo = [];
 
-    /** @var array<string, string> file identity (device, inode, size, change times) => sha256, while the deploy stamps */
+    /**
+     * File identity (device, inode, size, change times) => sha256, while the deploy stamps.
+     *
+     * @var array<string, string>
+     */
     private array $hashed = [];
 
-    /** True while `stamp()` runs: the files were written a moment ago by this deploy. */
+    /**
+     * True while `stamp()` runs: the files were written a moment ago by this deploy.
+     *
+     * @var bool
+     */
     private bool $atDeploy = false;
 
+    /**
+     * @param ScopeConfigInterface $scopeConfig
+     * @param State $appState
+     * @param Filesystem $filesystem
+     * @param VersionStorage $versionStorage
+     * @param CacheInterface $cache
+     */
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly State $appState,
@@ -81,6 +106,11 @@ class SelfCheck
     ) {
     }
 
+    /**
+     * The admin master switch.
+     *
+     * @return bool
+     */
     public function isAdminEnabled(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_ADMIN_ENABLED);
@@ -90,13 +120,18 @@ class SelfCheck
      * The storefront switch of a store view (the current one when null).
      *
      * @param int|string|null $store
+     * @return bool
      */
     public function isStorefrontEnabled($store = null): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_STOREFRONT_ENABLED, ScopeInterface::SCOPE_STORE, $store);
     }
 
-    /** Whether the static content deploy builds storefront bundles (default scope). */
+    /**
+     * Whether the static content deploy builds storefront bundles (default scope).
+     *
+     * @return bool
+     */
     public function storefrontBuildSwitch(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_STOREFRONT_BUILD);
@@ -110,30 +145,55 @@ class SelfCheck
      */
     public function excludedHandles($store = null): array
     {
-        $raw = (string) $this->scopeConfig->getValue(self::XML_STOREFRONT_EXCLUDE, ScopeInterface::SCOPE_STORE, $store);
+        $raw = (string) $this->scopeConfig->getValue(
+            self::XML_STOREFRONT_EXCLUDE,
+            ScopeInterface::SCOPE_STORE,
+            $store
+        );
         $names = preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        return array_values(array_unique(array_filter($names, static fn(string $n): bool => preg_match(self::NAME_PATTERN, $n) === 1)));
+        return array_values(array_unique(array_filter(
+            $names,
+            static fn(string $n): bool => preg_match(self::NAME_PATTERN, $n) === 1
+        )));
     }
 
-    /** The loading-order switch as set, whatever the master switch says. */
+    /**
+     * The loading-order switch as set, whatever the master switch says.
+     *
+     * @return bool
+     */
     public function paintFirstSwitch(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_PAINT_FIRST);
     }
 
-    /** True when the loading-order rule acts now: rustpack enabled (the master switch) and its switch on. */
+    /**
+     * True when the loading-order rule acts now: rustpack enabled (the master switch) and its switch on.
+     *
+     * @return bool
+     */
     public function isPaintFirstEnabled(): bool
     {
         return $this->isAdminEnabled() && $this->paintFirstSwitch();
     }
 
-    /** The prerender switch as set, whatever the master switch says. */
+    /**
+     * The prerender switch as set, whatever the master switch says.
+     *
+     * @return bool
+     */
     public function prerenderSwitch(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_PRERENDER);
     }
 
-    /** True when the next page is prepared ahead of the click and the guard acts now: rustpack enabled (the master switch) and its switch on. */
+    /**
+     * True when the next page is prepared ahead of the click and the guard acts now.
+     *
+     * Rustpack enabled (the master switch) and its switch on.
+     *
+     * @return bool
+     */
     public function isPrerenderEnabled(): bool
     {
         return $this->isAdminEnabled() && $this->prerenderSwitch();
@@ -154,22 +214,29 @@ class SelfCheck
     }
 
     /**
+     * Whether feature `$name` acts now.
+     *
      * True when rustpack is enabled (the master switch), feature `$name` is switched on now and the
      * checked manifest `$check` says the deploy applied it.
      *
-     * @param array<string, mixed> $check
+     * @param array<string,mixed> $check
+     * @param string $name
+     * @return bool
      */
     public function transformActive(array $check, string $name): bool
     {
         return $this->isAdminEnabled()
-            && !empty($check['ok']) && !empty($check['transforms'][$name]['applied']) && !empty($this->switches()[$name]);
+            && !empty($check['ok']) && !empty($check['transforms'][$name]['applied'])
+            && !empty($this->switches()[$name]);
     }
 
     /**
+     * Manifest keys of bundles that are not used until the next deploy.
+     *
      * Manifest keys (`core` or a handle) whose bundle holds code of a feature the deploy applied but
      * that is switched off now: such a bundle is not used until the next deploy.
      *
-     * @param array<string, mixed> $check
+     * @param array<string,mixed> $check
      * @return string[]
      */
     public function staleBundles(array $check): array
@@ -186,6 +253,8 @@ class SelfCheck
 
     /**
      * Settings rustpack depends on; null when all hold.
+     *
+     * @return string|null
      */
     public function settingsProblem(): ?string
     {
@@ -205,10 +274,13 @@ class SelfCheck
     }
 
     /**
+     * Settings rustpack depends on for a storefront page; null when all hold.
+     *
      * The same settings for a storefront page: JS bundling and JS merging are store-view settings,
      * so they are read for the store view being served (the current one when null).
      *
      * @param int|string|null $store
+     * @return string|null
      */
     public function storefrontSettingsProblem($store = null): ?string
     {
@@ -231,6 +303,9 @@ class SelfCheck
      * Deploy time, storefront: checks the context in full (every file's sha256) and, when it
      * holds, writes `rustpack/verified.json` next to the manifest: the deploy version and the
      * manifest's own sha256. A storefront request then trusts that stamp and hashes no bundle.
+     *
+     * @param string $context
+     * @return bool
      */
     public function stamp(string $context): bool
     {
@@ -244,22 +319,35 @@ class SelfCheck
         if (!$ok) {
             return false;
         }
-        $manifest = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)->getAbsolutePath($context . '/rustpack/manifest.json');
+        $manifest = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
+            ->getAbsolutePath($context . '/rustpack/manifest.json');
         $this->filesystem->getDirectoryWrite(DirectoryList::STATIC_VIEW)->writeFile(
             $context . '/rustpack/' . self::STAMP_FILE,
-            (string) json_encode(['deployed_version' => $version, 'manifest_sha256' => (string) hash_file('sha256', $manifest)])
+            (string) json_encode([
+                'deployed_version' => $version,
+                'manifest_sha256' => (string) hash_file('sha256', $manifest)
+            ])
         );
         return true;
     }
 
-    /** True when the deploy verified this context and its manifest is still the one it verified. */
+    /**
+     * True when the deploy verified this context and its manifest is still the one it verified.
+     *
+     * @param string $context
+     * @return bool
+     */
     public function stamped(string $context): bool
     {
         $dir = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)->getAbsolutePath($context . '/rustpack');
-        $stamp = is_file($dir . '/' . self::STAMP_FILE) ? json_decode((string) file_get_contents($dir . '/' . self::STAMP_FILE), true) : null;
+        $stamp = is_file($dir . '/' . self::STAMP_FILE)
+            ? json_decode((string) file_get_contents($dir . '/' . self::STAMP_FILE), true)
+            : null;
         return is_array($stamp) && is_file($dir . '/manifest.json')
-            && (string) ($stamp['deployed_version'] ?? '') === $this->deployedVersion() && $this->deployedVersion() !== ''
-            && is_string($stamp['manifest_sha256'] ?? null) && hash_equals($stamp['manifest_sha256'], (string) hash_file('sha256', $dir . '/manifest.json'));
+            && (string) ($stamp['deployed_version'] ?? '') === $this->deployedVersion()
+            && $this->deployedVersion() !== ''
+            && is_string($stamp['manifest_sha256'] ?? null)
+            && hash_equals($stamp['manifest_sha256'], (string) hash_file('sha256', $dir . '/manifest.json'));
     }
 
     /**
@@ -267,12 +355,14 @@ class SelfCheck
      * bundle: it must carry the deploy's stamp, and every listed file must exist. Not cached here
      * (Model/StorefrontPage caches the small parts a request needs).
      *
+     * @param string $context
      * @return array<string, mixed>
      */
     public function verifiedContext(string $context): array
     {
         if (!$this->stamped($context)) {
-            $plain = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)->getAbsolutePath($context . '/rustpack');
+            $plain = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
+                ->getAbsolutePath($context . '/rustpack');
             if (!is_file($plain . '/manifest.json')) {
                 return $this->compute($context, $this->deployedVersion());
             }
@@ -281,6 +371,11 @@ class SelfCheck
         return $this->compute($context, $this->deployedVersion(), false);
     }
 
+    /**
+     * The deploy version from the version storage, trimmed; an empty string when it cannot be loaded.
+     *
+     * @return string
+     */
     public function deployedVersion(): string
     {
         try {
@@ -292,11 +387,16 @@ class SelfCheck
 
     /**
      * The checked manifest of `<area>/<Vendor>/<theme>/<locale>`:
-     * ['ok' => true, 'requirejs' => the RequireJS file below the context, 'fallback' => whether fallback.js is deployed there, 'core' => bundle, 'handles' => [handle => bundle], 'features' => [flag => bool],
-     * 'index' => bool, 'transforms' => [name => ['on', 'applied', 'bundles' => keys, 'reason']]] with bundle = ['id' => 'rustpack/<file without .js>', 'file' => the name
+     *
+     * ['ok' => true, 'requirejs' => the RequireJS file below the context, 'fallback' => whether fallback.js
+     * is deployed there, 'core' => bundle, 'handles' => [handle => bundle], 'features' => [flag => bool],
+     * 'index' => bool, 'transforms' => [name => ['on', 'applied', 'bundles' => keys, 'reason']]] with
+     * bundle = ['id' => 'rustpack/<file without .js>', 'file' => the name
      * RequireJS requests (.min.js when minify is on), 'modules' => [...], 'paths' => [id => path]],
      * or ['ok' => false, 'reason' => '...'].
      *
+     * @param string $context
+     * @param bool $useCache
      * @return array<string, mixed>
      */
     public function context(string $context, bool $useCache = true): array
@@ -307,8 +407,9 @@ class SelfCheck
             return $this->memo[$key];
         }
         if ($useCache) {
-            $cached = $this->cache->load($key);
-            if (is_string($cached) && $cached !== '') {
+            // the cache answers false for a miss, whatever its interface documents
+            $cached = (string) $this->cache->load($key);
+            if ($cached !== '') {
                 $data = json_decode($cached, true);
                 if (is_array($data)) {
                     return $this->memo[$key] = $data;
@@ -325,11 +426,16 @@ class SelfCheck
      * The sha256 of a file, for the deploy's own check of what it just built. The two names of a
      * bundle, and the same bundle in every language folder, are one file on disk (hardlinks): the
      * deploy reads and hashes it once. A check made for a page request never uses this.
+     *
+     * @param string $file
+     * @return string
      */
     private function sha256(string $file): string
     {
-        $stat = @stat($file);
-        $key = is_array($stat) && $stat['ino'] > 0 ? $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['size'] . ':' . $stat['mtime'] . ':' . $stat['ctime'] : null;
+        $stat = is_file($file) ? stat($file) : false;
+        $key = is_array($stat) && $stat['ino'] > 0
+            ? $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['size'] . ':' . $stat['mtime'] . ':' . $stat['ctime']
+            : null;
         if ($key !== null && isset($this->hashed[$key])) {
             return $this->hashed[$key];
         }
@@ -341,11 +447,17 @@ class SelfCheck
     }
 
     /**
+     * Checks the manifest of a context; with `$hash` false no file's sha256 is compared.
+     *
+     * @param string $context
+     * @param string $version
+     * @param bool $hash
      * @return array<string, mixed>
      */
     private function compute(string $context, string $version, bool $hash = true): array
     {
-        $same = fn(string $sha, string $file): bool => !$hash || hash_equals($sha, $this->atDeploy ? $this->sha256($file) : (string) hash_file('sha256', $file));
+        $same = fn(string $sha, string $file): bool => !$hash
+            || hash_equals($sha, $this->atDeploy ? $this->sha256($file) : (string) hash_file('sha256', $file));
         $fail = static fn(string $reason): array => ['ok' => false, 'reason' => $reason];
         if ($version === '') {
             return $fail('pub/static/deployed_version.txt missing');
@@ -354,7 +466,9 @@ class SelfCheck
         $dir = $static->getAbsolutePath($context . '/rustpack');
         $manifestFile = $dir . '/manifest.json';
         if (!is_file($manifestFile)) {
-            $skip = is_file($dir . '/skip.json') ? json_decode((string) file_get_contents($dir . '/skip.json'), true) : null;
+            $skip = is_file($dir . '/skip.json')
+                ? json_decode((string) file_get_contents($dir . '/skip.json'), true)
+                : null;
             if (is_array($skip) && (string) ($skip['deployed_version'] ?? '') === $version) {
                 if (($skip['reason'] ?? null) === self::SKIP_NO_REQUIREJS) {
                     return $fail(self::REASON_NO_REQUIREJS);
@@ -373,7 +487,11 @@ class SelfCheck
             return $fail('manifest format ' . json_encode($m['format'] ?? null) . ' unknown');
         }
         if ((string) ($m['deployed_version'] ?? '') !== $version) {
-            return $fail(sprintf('manifest deploy version %s != deployed_version.txt %s', (string) ($m['deployed_version'] ?? ''), $version));
+            return $fail(sprintf(
+                'manifest deploy version %s != deployed_version.txt %s',
+                (string) ($m['deployed_version'] ?? ''),
+                $version
+            ));
         }
         $rjs = $m['requirejs'] ?? null;
         if (!is_array($rjs) || !is_string($rjs['file'] ?? null) || !is_string($rjs['sha256'] ?? null)) {
@@ -406,7 +524,8 @@ class SelfCheck
         }
         $fallback = 'Storeframe_Rustpack/js/fallback' . ($minify ? '.min.js' : '.js');
         $out = ['ok' => true, 'context' => $context, 'version' => $version, 'requirejs' => $rjs['file'],
-            'fallback' => is_file($static->getAbsolutePath($context . '/' . $fallback)), 'core' => null, 'handles' => [],
+            'fallback' => is_file($static->getAbsolutePath($context . '/' . $fallback)), 'core' => null,
+            'handles' => [],
             'features' => $features, 'index' => is_file($dir . '/index.json'), 'transforms' => $transforms];
         foreach ($entries as $k => $e) {
             if (!is_array($e) || !is_string($e['file'] ?? null) || !str_ends_with($e['file'], '.js')

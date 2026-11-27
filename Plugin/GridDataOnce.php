@@ -23,8 +23,14 @@ class GridDataOnce
     public const NAME = 'grid_data_once';
     public const PROVIDER = 'Magento_Ui/js/grid/provider';
 
+    /** @var int */
     private int $building = 0;
 
+    /**
+     * @param SelfCheck $selfCheck
+     * @param AssetRepository $assetRepository
+     * @param LoggerInterface $logger
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly AssetRepository $assetRepository,
@@ -33,6 +39,11 @@ class GridDataOnce
     }
 
     /**
+     * Counts the UI component builds that are running while $proceed builds $component.
+     *
+     * @param Generic $subject
+     * @param callable $proceed
+     * @param UiComponentInterface $component
      * @return array<string, mixed>
      */
     public function aroundBuild(Generic $subject, callable $proceed, UiComponentInterface $component): array
@@ -46,6 +57,10 @@ class GridDataOnce
     }
 
     /**
+     * Empty rows while a build runs and the feature applies; the provider's data otherwise.
+     *
+     * @param Listing $subject
+     * @param callable $proceed
      * @return array<string, mixed>
      */
     public function aroundGetDataSourceData(Listing $subject, callable $proceed): array
@@ -57,8 +72,13 @@ class GridDataOnce
     }
 
     /**
+     * Whether the feature applies to this listing.
+     *
      * The listing is a plain Listing whose data source the stock provider renders, with no links
      * that could hand the page's rows to another component, and the feature is active here.
+     *
+     * @param Listing $listing
+     * @return bool
      */
     public function applies(Listing $listing): bool
     {

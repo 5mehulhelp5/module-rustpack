@@ -18,7 +18,15 @@ class PrerenderGuard
     public const HEAD = HttpHeadActionInterface::class;
     private const METHOD = '#^Magento\\\\Framework\\\\App\\\\Action\\\\Http[A-Za-z]+ActionInterface\z#';
 
-    /** A top-level page request made to prerender. Requests from inside a prerendered page (XHR, script, frame) are not. */
+    /**
+     * A top-level page request made to prerender.
+     *
+     * Requests from inside a prerendered page (XHR, script, frame) are not.
+     *
+     * @param string|null $purpose
+     * @param string|null $dest
+     * @return bool
+     */
     public function isPrerender(?string $purpose, ?string $dest): bool
     {
         return $purpose !== null && stripos($purpose, 'prerender') !== false
@@ -26,8 +34,12 @@ class PrerenderGuard
     }
 
     /**
+     * The reason word for refusing a prerender request, or null to let it run.
+     *
      * @param string[] $interfaces class_implements() of the matched action
-     * @param int $pendingMessages one-time messages that wait in the session; sticky ones are not counted (Model/PrerenderMessages)
+     * @param bool $pageLayout
+     * @param int $pendingMessages one-time messages that wait in the session; sticky ones are not counted
+     *     (Model/PrerenderMessages)
      * @return string|null null: let it run; otherwise the fixed reason word
      */
     public function refusal(array $interfaces, bool $pageLayout, int $pendingMessages): ?string

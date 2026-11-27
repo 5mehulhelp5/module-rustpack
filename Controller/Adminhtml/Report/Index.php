@@ -6,6 +6,7 @@ namespace Storeframe\Rustpack\Controller\Adminhtml\Report;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
 use Magento\Framework\App\Action\HttpPostActionInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\Controller\Result\Json;
 use Magento\Framework\Controller\Result\JsonFactory;
 use Storeframe\Rustpack\Model\ErrorCounter;
@@ -20,6 +21,14 @@ use Storeframe\Rustpack\Model\SelfCheck;
  */
 class Index extends Action implements HttpPostActionInterface
 {
+    /**
+     * Constructor.
+     *
+     * @param Context $context
+     * @param JsonFactory $jsonFactory
+     * @param ErrorCounter $counter
+     * @param SelfCheck $selfCheck
+     */
     public function __construct(
         Context $context,
         private readonly JsonFactory $jsonFactory,
@@ -29,15 +38,22 @@ class Index extends Action implements HttpPostActionInterface
         parent::__construct($context);
     }
 
+    /**
+     * @inheritdoc
+     */
     public function execute(): Json
     {
         $request = $this->getRequest();
+        // an admin request is always the HTTP one; anything else has no POST fields
+        $post = static fn(string $name) => $request instanceof HttpRequest
+            ? $request->getPost($name)
+            : null;
         $text = static fn($v): string => is_string($v) ? $v : '';
         $counted = $this->selfCheck->isAdminEnabled() && $this->counter->record(
-            $text($request->getPost('ctx')),
-            $text($request->getPost('bundle')),
-            $text($request->getPost('trigger')),
-            $request->getPost('ids')
+            $text($post('ctx')),
+            $text($post('bundle')),
+            $text($post('trigger')),
+            $post('ids')
         );
         return $this->jsonFactory->create()->setData(['counted' => $counted]);
     }

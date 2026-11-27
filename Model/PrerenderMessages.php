@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Storeframe\Rustpack\Model;
 
 use Magento\Framework\Message\ManagerInterface;
+use Magento\Framework\Message\MessageInterface;
 use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 
 /**
@@ -21,15 +22,26 @@ use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
  */
 class PrerenderMessages implements ResetAfterRequestInterface
 {
-    /** @var object[]|false|null what waited at the first look; false: could not be read; null: not looked yet */
+    /**
+     * @var MessageInterface[]|false|null what waited at the first look; false: not readable; null: not looked yet
+     */
     private array|false|null $before = null;
+
+    /** @var bool */
     private bool $refused = false;
 
+    /**
+     * @param ManagerInterface $messageManager
+     */
     public function __construct(private readonly ManagerInterface $messageManager)
     {
     }
 
-    /** Remember what waits now. Only the first call of a request looks. Never throws. */
+    /**
+     * Remember what waits now. Only the first call of a request looks. Never throws.
+     *
+     * @return void
+     */
     public function snapshot(): void
     {
         if ($this->before !== null) {
@@ -45,6 +57,7 @@ class PrerenderMessages implements ResetAfterRequestInterface
     /**
      * The one-time messages that wait now, whoever added them.
      *
+     * @return int
      * @throws \RuntimeException when what waited before is not known: the caller refuses
      */
     public function pending(): int
@@ -56,14 +69,24 @@ class PrerenderMessages implements ResetAfterRequestInterface
         return count(array_filter($this->messageManager->getMessages(false)->getItems(), [$this, 'oneTime']));
     }
 
-    /** The guard refused: take back now what this request added, and again when the request ends. Never throws. */
+    /**
+     * The guard refused: take back now what this request added, and again when the request ends. Never throws.
+     *
+     * @return void
+     */
     public function refuse(): void
     {
         $this->refused = true;
         $this->restore();
     }
 
-    /** The end of the request: after a refusal, take back what was added after the guard. Nothing otherwise. Never throws. */
+    /**
+     * The end of the request: after a refusal, take back what was added after the guard.
+     *
+     * Nothing otherwise. Never throws.
+     *
+     * @return void
+     */
     public function settle(): void
     {
         if ($this->refused) {
@@ -71,12 +94,20 @@ class PrerenderMessages implements ResetAfterRequestInterface
         }
     }
 
+    /**
+     * @inheritdoc
+     */
     public function _resetState(): void
     {
         $this->before = null;
         $this->refused = false;
     }
 
+    /**
+     * Clears the session's messages and adds back the earlier one-time ones, when this request added one.
+     *
+     * @return void
+     */
     private function restore(): void
     {
         if (!is_array($this->before)) {
@@ -105,6 +136,12 @@ class PrerenderMessages implements ResetAfterRequestInterface
         }
     }
 
+    /**
+     * Whether $message is a one-time message (not sticky).
+     *
+     * @param mixed $message
+     * @return bool
+     */
     private function oneTime(mixed $message): bool
     {
         return !(is_object($message) && method_exists($message, 'getIsSticky') && $message->getIsSticky());

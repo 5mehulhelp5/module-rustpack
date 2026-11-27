@@ -38,6 +38,17 @@ class GuardPrerender implements ObserverInterface
      */
     public const REFUSED = 409;
 
+    /**
+     * Constructor.
+     *
+     * @param SelfCheck $selfCheck
+     * @param PrerenderGuard $guard
+     * @param ActionFlag $actionFlag
+     * @param HttpResponse $response
+     * @param AuthSession $authSession
+     * @param PrerenderMessages $messages
+     * @param LayoutInterface $layout
+     */
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly PrerenderGuard $guard,
@@ -49,6 +60,9 @@ class GuardPrerender implements ObserverInterface
     ) {
     }
 
+    /**
+     * @inheritdoc
+     */
     public function execute(Observer $observer): void
     {
         $request = $observer->getEvent()->getData('request');
@@ -70,6 +84,7 @@ class GuardPrerender implements ObserverInterface
             $reason = 'error';
         }
         if ($reason !== null) {
+            // @phpstan-ignore argument.type (ActionFlag::set() documents a string; Magento core passes true)
             $this->actionFlag->set('', ActionInterface::FLAG_NO_DISPATCH, true);
             $this->response->clearBody();
             $this->response->setHttpResponseCode(self::REFUSED);

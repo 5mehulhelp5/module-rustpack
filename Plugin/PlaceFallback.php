@@ -18,6 +18,13 @@ use Storeframe\Rustpack\Model\ResponseCheck;
  */
 class PlaceFallback
 {
+    /**
+     * Constructor.
+     *
+     * @param PageState $pageState
+     * @param ResponseCheck $responseCheck
+     * @param LoggerInterface $logger
+     */
     public function __construct(
         private readonly PageState $pageState,
         private readonly ResponseCheck $responseCheck,
@@ -26,6 +33,9 @@ class PlaceFallback
     }
 
     /**
+     * Writes the fallback.js tag directly behind the `require.js` tag of the rendered head.
+     *
+     * @param Renderer $subject
      * @param mixed $result
      * @return mixed
      */
@@ -42,7 +52,8 @@ class PlaceFallback
                     if (!$this->pageState->claimPlacement()) {
                         return $result;
                     }
-                    return substr($result, 0, $script['end']) . "\n" . $page['fallbackTag'] . substr($result, $script['end']);
+                    return substr($result, 0, $script['end']) . "\n" . $page['fallbackTag']
+                        . substr($result, $script['end']);
                 }
             }
         } catch (\Throwable $e) {

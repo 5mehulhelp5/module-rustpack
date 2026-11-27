@@ -27,6 +27,11 @@ class StepBack implements ResetAfterRequestInterface
     /** @var array<string, array<string, array{reason: string, count: int, first: int, last: int}>> by cache key */
     private array $memo = [];
 
+    /**
+     * @param CacheInterface $cache
+     * @param SelfCheck $selfCheck
+     * @param LockManagerInterface $lockManager
+     */
     public function __construct(
         private readonly CacheInterface $cache,
         private readonly SelfCheck $selfCheck,
@@ -34,16 +39,32 @@ class StepBack implements ResetAfterRequestInterface
     ) {
     }
 
-    /** Why this page type is stepped back for this deploy, or null. */
+    /**
+     * Why this page type is stepped back for this deploy, or null.
+     *
+     * @param string $context
+     * @param string $store
+     * @param string $key
+     * @return string|null
+     */
     public function reason(string $context, string $store, string $key): ?string
     {
         return $this->records()[$store . '|' . $context . '|' . $key]['reason'] ?? null;
     }
 
-    /** Records one failed check; returns whether it was stored. */
+    /**
+     * Records one failed check; returns whether it was stored.
+     *
+     * @param string $context
+     * @param string $store
+     * @param string $key
+     * @param string $reason
+     * @return bool
+     */
     public function record(string $context, string $store, string $key, string $reason): bool
     {
-        if (!in_array($reason, ResponseCheck::REASONS, true) || !preg_match(self::CONTEXT, $context) || str_contains($context, '..')
+        if (!in_array($reason, ResponseCheck::REASONS, true) || !preg_match(self::CONTEXT, $context)
+            || str_contains($context, '..')
             || !preg_match(self::NAME, $store) || !preg_match(self::NAME, $key)
         ) {
             return false;
@@ -88,8 +109,8 @@ class StepBack implements ResetAfterRequestInterface
         if (isset($this->memo[$cacheKey])) {
             return $this->memo[$cacheKey];
         }
-        $raw = $this->cache->load($cacheKey);
-        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        $raw = (string) $this->cache->load($cacheKey);
+        $data = $raw !== '' ? json_decode($raw, true) : null;
         $records = [];
         foreach (is_array($data) ? $data : [] as $id => $r) {
             if (is_string($id) && is_array($r) && in_array($r['reason'] ?? null, ResponseCheck::REASONS, true)) {
@@ -100,12 +121,20 @@ class StepBack implements ResetAfterRequestInterface
         return $this->memo[$cacheKey] = $records;
     }
 
+    /**
+     * The cache key for the current deploy version, or null when no version is known.
+     *
+     * @return string|null
+     */
     private function cacheKey(): ?string
     {
         $version = $this->selfCheck->deployedVersion();
         return $version === '' ? null : self::CACHE_PREFIX . hash('sha256', $version);
     }
 
+    /**
+     * @inheritdoc
+     */
     public function _resetState(): void
     {
         $this->memo = [];

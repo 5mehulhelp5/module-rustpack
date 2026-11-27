@@ -25,6 +25,12 @@ class ErrorCounter
     private const LOCK_NAME = 'storeframe_rustpack_report';
     private const LOCK_TIMEOUT = 1;
 
+    /**
+     * @param CacheInterface $cache
+     * @param SelfCheck $selfCheck
+     * @param Filesystem $filesystem
+     * @param LockManagerInterface $lockManager
+     */
     public function __construct(
         private readonly CacheInterface $cache,
         private readonly SelfCheck $selfCheck,
@@ -36,7 +42,11 @@ class ErrorCounter
     /**
      * Counts one event when every input matches the current manifest of $context; returns whether it was counted.
      *
+     * @param string $context
+     * @param string $bundleId
+     * @param string $trigger
      * @param mixed $ids
+     * @return bool
      */
     public function record(string $context, string $bundleId, string $trigger, $ids): bool
     {
@@ -48,7 +58,9 @@ class ErrorCounter
             return false;
         }
         // only deployed contexts reach the self-check (no cache entries for made-up names)
-        if (!$this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)->isFile($context . '/rustpack/manifest.json')) {
+        if (!$this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
+            ->isFile($context . '/rustpack/manifest.json')
+        ) {
             return false;
         }
         $check = $this->selfCheck->context($context);
@@ -94,6 +106,9 @@ class ErrorCounter
     }
 
     /**
+     * The counters of one UTC day.
+     *
+     * @param string $ymd
      * @return array{events: array<string, int>, ids: array<string, int>}
      */
     public function day(string $ymd): array
@@ -102,12 +117,15 @@ class ErrorCounter
     }
 
     /**
+     * Reads the counters stored under one cache key.
+     *
+     * @param string $key
      * @return array{events: array<string, int>, ids: array<string, int>}
      */
     private function load(string $key): array
     {
-        $raw = $this->cache->load($key);
-        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        $raw = (string) $this->cache->load($key);
+        $data = $raw !== '' ? json_decode($raw, true) : null;
         return [
             'events' => array_map('intval', array_filter((array) ($data['events'] ?? []), 'is_int')),
             'ids' => array_map('intval', array_filter((array) ($data['ids'] ?? []), 'is_int')),

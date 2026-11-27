@@ -7,7 +7,8 @@ use Magento\Framework\Component\ComponentRegistrar;
 
 /**
  * The rustpack binaries shipped inside this module: bin/rustpack-x86_64 and bin/rustpack-aarch64, builds
- * of the same source against glibc (Debian 12, glibc 2.36 or newer on the host), each with its own .sha256. The host's architecture picks one. The module
+ * of the same source against glibc (Debian 12, glibc 2.36 or newer on the host), each with its own .sha256.
+ * The host's architecture picks one. The module
  * accepts exactly the version it ships with, and only when the chosen file's sha256 equals its pin.
  */
 class Binary
@@ -23,9 +24,15 @@ class Binary
 
     private const BUILD_TIMEOUT = 900;
 
+    /**
+     * @var string
+     */
     private readonly string $machine;
 
-    /** @param string|null $machine `php_uname('m')` of the host; a value is for tests */
+    /**
+     * @param ComponentRegistrar $componentRegistrar
+     * @param string|null $machine `php_uname('m')` of the host; a value is for tests
+     */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
         ?string $machine = null
@@ -34,8 +41,12 @@ class Binary
     }
 
     /**
-     * The shipped build for this host: 'x86_64' (x86_64, amd64) or 'aarch64' (aarch64, arm64); null for any
+     * The shipped build for this host.
+     *
+     * 'x86_64' (x86_64, amd64) or 'aarch64' (aarch64, arm64); null for any
      * other architecture.
+     *
+     * @return string|null
      */
     public function architecture(): ?string
     {
@@ -46,6 +57,11 @@ class Binary
         };
     }
 
+    /**
+     * Path of the shipped binary for this host's architecture.
+     *
+     * @return string
+     */
     public function path(): string
     {
         return $this->componentRegistrar->getPath(ComponentRegistrar::MODULE, 'Storeframe_Rustpack')
@@ -54,6 +70,8 @@ class Binary
 
     /**
      * Null when the binary is usable; otherwise why not.
+     *
+     * @return string|null
      */
     public function problem(): ?string
     {
@@ -84,6 +102,11 @@ class Binary
         return null;
     }
 
+    /**
+     * The `rustpack --version` output of the binary; null when no build fits or it fails.
+     *
+     * @return string|null
+     */
     public function version(): ?string
     {
         if ($this->architecture() === null) {
@@ -99,11 +122,24 @@ class Binary
      * $switches: the behaviour feature switches (`name=1,name=0`), handed to the binary as
      * RUSTPACK_SWITCHES on top of this process's environment; null hands the environment as it is.
      *
+     * @param string $root
+     * @param string $area
+     * @param string $theme
      * @param string[] $locales
+     * @param int $threads
+     * @param string|null $previous
+     * @param string|null $switches
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
-    public function build(string $root, string $area, string $theme, array $locales, int $threads, ?string $previous = null, ?string $switches = null): array
-    {
+    public function build(
+        string $root,
+        string $area,
+        string $theme,
+        array $locales,
+        int $threads,
+        ?string $previous = null,
+        ?string $switches = null
+    ): array {
         $args = ['build', '--root', $root, '--area', $area, '--theme', $theme, '--threads', (string) max(1, $threads)];
         if ($previous !== null) {
             $args[] = '--previous';
@@ -117,7 +153,11 @@ class Binary
     }
 
     /**
+     * Runs the binary with the given arguments (no shell) and collects its output.
+     *
      * @param list<string> $args
+     * @param int $timeout
+     * @param string|null $switches
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
     private function run(array $args, int $timeout, ?string $switches = null): array
@@ -135,45 +175,48 @@ class Binary
         if (!is_resource($proc)) {
             return ['exit' => -1, 'stdout' => '', 'stderr' => 'proc_open failed', 'seconds' => 0.0];
         }
-        stream_set_blocking($pipes[1], false);
-        stream_set_blocking($pipes[2], false);
         $out = '';
         $err = '';
         $exit = -1;
-        while (true) {
-            $read = [$pipes[1], $pipes[2]];
-            $w = null;
-            $e = null;
-            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
-            if (@stream_select($read, $w, $e, 1) !== false) {
-                foreach ($read as $p) {
-                    $chunk = (string) fread($p, 65536);
-                    if ($p === $pipes[1]) {
-                        $out .= $chunk;
-                    } else {
-                        $err .= $chunk;
+        try {
+            stream_set_blocking($pipes[1], false);
+            stream_set_blocking($pipes[2], false);
+            while (true) {
+                $read = [$pipes[1], $pipes[2]];
+                $w = null;
+                $e = null;
+                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
+                if (@stream_select($read, $w, $e, 1) !== false) {
+                    foreach ($read as $p) {
+                        $chunk = (string) fread($p, 65536);
+                        if ($p === $pipes[1]) {
+                            $out .= $chunk;
+                        } else {
+                            $err .= $chunk;
+                        }
                     }
                 }
+                // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
+                $status = proc_get_status($proc);
+                if (!$status['running']) {
+                    $exit = (int) $status['exitcode'];
+                    $out .= (string) stream_get_contents($pipes[1]);
+                    $err .= (string) stream_get_contents($pipes[2]);
+                    break;
+                }
+                if (microtime(true) - $start > $timeout) {
+                    // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process above after its time limit
+                    proc_terminate($proc, 9);
+                    $err .= "\nkilled after {$timeout}s";
+                    break;
+                }
             }
-            // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
-            $status = proc_get_status($proc);
-            if (!$status['running']) {
-                $exit = (int) $status['exitcode'];
-                $out .= (string) stream_get_contents($pipes[1]);
-                $err .= (string) stream_get_contents($pipes[2]);
-                break;
-            }
-            if (microtime(true) - $start > $timeout) {
-                // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process above after its time limit
-                proc_terminate($proc, 9);
-                $err .= "\nkilled after {$timeout}s";
-                break;
-            }
+        } finally {
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            // phpcs:ignore Magento2.Security.InsecureFunction -- releases the process started above
+            proc_close($proc);
         }
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        // phpcs:ignore Magento2.Security.InsecureFunction -- releases the process started above
-        proc_close($proc);
         return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start];
     }
 }

@@ -36,6 +36,18 @@ class BuildBundles
     private const ADMIN = 'adminhtml';
     private const STOREFRONT = 'frontend';
 
+    /**
+     * Constructor.
+     *
+     * @param Binary $binary
+     * @param Filesystem $filesystem
+     * @param HashGenerator $hashGenerator
+     * @param SubresourceIntegrityFactory $integrityFactory
+     * @param SubresourceIntegrityRepositoryPool $integrityRepositoryPool
+     * @param LoggerInterface $logger
+     * @param SelfCheck $selfCheck
+     * @param InUse $inUse
+     */
     public function __construct(
         private readonly Binary $binary,
         private readonly Filesystem $filesystem,
@@ -51,15 +63,26 @@ class BuildBundles
     /** @var array<string, string> file identity => integrity hash, for this deploy */
     private array $integrityOf = [];
 
-    /** Leave alone every theme and language that already has this deploy's bundles or marker. */
+    /**
+     * Leave alone every theme and language that already has this deploy's bundles or marker.
+     *
+     * @var bool
+     */
     private bool $onlyMissing = false;
 
-    /** The behaviour feature switches of this build, as handed to the binary (`name=1,name=0`). */
+    /**
+     * The behaviour feature switches of this build, as handed to the binary (`name=1,name=0`).
+     *
+     * @var string|null
+     */
     private ?string $switches = null;
 
     /**
+     * Runs the build after Magento's static content deploy and returns its result unchanged.
+     *
+     * @param DeployStaticContent $subject
      * @param mixed $result
-     * @param array<string, mixed> $options
+     * @param array<string,mixed> $options
      * @return mixed
      */
     public function afterDeploy(DeployStaticContent $subject, $result, array $options)
@@ -73,7 +96,9 @@ class BuildBundles
      * everything deployed). With `$onlyMissing` a theme and language that already has the bundles
      * or the marker of this deploy is left alone, so a second start costs nothing. Never throws.
      *
-     * @param array<string, mixed> $options
+     * @param array<string,mixed> $options
+     * @param bool $onlyMissing
+     * @return void
      */
     public function build(array $options, bool $onlyMissing = false): void
     {
@@ -89,7 +114,10 @@ class BuildBundles
     }
 
     /**
-     * @param array<string, mixed> $options
+     * Builds the bundles of every area the deploy options select.
+     *
+     * @param array<string,mixed> $options
+     * @return void
      */
     private function run(array $options): void
     {
@@ -105,7 +133,11 @@ class BuildBundles
         }
         $areas = [];
         foreach ([self::ADMIN, self::STOREFRONT] as $area) {
-            if ($this->allowed($area, (array) ($options[Options::AREA] ?? ['all']), (array) ($options[Options::EXCLUDE_AREA] ?? ['none']))) {
+            if ($this->allowed(
+                $area,
+                (array) ($options[Options::AREA] ?? ['all']),
+                (array) ($options[Options::EXCLUDE_AREA] ?? ['none'])
+            )) {
                 $areas[] = $area;
             }
         }
@@ -127,24 +159,39 @@ class BuildBundles
             (array) ($options[Options::LANGUAGES_ARGUMENT] ?? []),
             (array) ($options[Options::LANGUAGE] ?? [])
         );
-        $languages = array_values(array_filter($languages, static fn($l) => is_string($l) && $l !== '' && $l !== 'all'));
+        $languages = array_values(
+            array_filter($languages, static fn($l) => is_string($l) && $l !== '' && $l !== 'all')
+        );
         $threads = max(1, min(4, (int) ($options[Options::JOBS_AMOUNT] ?? 2)));
         $previous = $this->previousStatic($root);
         $this->switches = $this->readSwitches();
         foreach ($areas as $area) {
-            $this->buildArea($area, $static->getAbsolutePath($area), $root, $languages, $threads, $previous, $options);
+            $this->buildArea(
+                $area,
+                $static->getAbsolutePath($area),
+                $root,
+                $languages,
+                $threads,
+                $previous,
+                $options
+            );
         }
     }
 
     /**
      * Whether storefront bundles are built at this deploy. Unreadable configuration counts as off.
+     *
+     * @return bool
      */
     private function storefrontBuild(): bool
     {
         try {
             $on = $this->selfCheck->storefrontBuildSwitch();
         } catch (\Throwable $e) {
-            $this->say('rustpack: storefront build switch unreadable, storefront not built: ' . $e->getMessage(), true);
+            $this->say(
+                'rustpack: storefront build switch unreadable, storefront not built: ' . $e->getMessage(),
+                true
+            );
             return false;
         }
         if (!$on) {
@@ -154,17 +201,36 @@ class BuildBundles
     }
 
     /**
+     * Builds the bundles of the deployed themes and languages of one area.
+     *
+     * @param string $area
+     * @param string $areaDir
+     * @param string $root
      * @param string[] $languages
-     * @param array<string, mixed> $options
+     * @param int $threads
+     * @param string|null $previous
+     * @param array<string,mixed> $options
+     * @return void
      */
-    private function buildArea(string $area, string $areaDir, string $root, array $languages, int $threads, ?string $previous, array $options): void
-    {
+    private function buildArea(
+        string $area,
+        string $areaDir,
+        string $root,
+        array $languages,
+        int $threads,
+        ?string $previous,
+        array $options
+    ): void {
         $total = microtime(true);
         /** @var array<string, string[]> $deployed theme => its deployed languages this deploy covers */
         $deployed = [];
         foreach ((array) glob($areaDir . '/*/*', GLOB_ONLYDIR) as $themeDir) {
             $theme = basename(dirname((string) $themeDir)) . '/' . basename((string) $themeDir);
-            if (!$this->allowed($theme, (array) ($options[Options::THEME] ?? ['all']), (array) ($options[Options::EXCLUDE_THEME] ?? ['none']))) {
+            if (!$this->allowed(
+                $theme,
+                (array) ($options[Options::THEME] ?? ['all']),
+                (array) ($options[Options::EXCLUDE_THEME] ?? ['none'])
+            )) {
                 continue;
             }
             $locales = [];
@@ -195,14 +261,21 @@ class BuildBundles
         }
         // a theme or language named on the deploy command is built, in use or not
         $named = [
-            'themes' => array_flip(array_diff(array_filter((array) ($options[Options::THEME] ?? []), 'is_string'), ['all'])),
+            'themes' => array_flip(
+                array_diff(array_filter((array) ($options[Options::THEME] ?? []), 'is_string'), ['all'])
+            ),
             'locales' => array_flip($languages),
         ];
-        // what is in use is decided on everything deployed; what already has an answer is dropped after that
+        // what is in use is decided on everything deployed;
+        // what already has an answer is dropped after that
         foreach ($this->missing($area, $this->inUseOnly($area, $deployed, $named)) as $theme => $locales) {
             $this->buildTheme($area, $root, $theme, $locales, $threads, $previous);
         }
-        $this->say(sprintf('rustpack: all %s themes done in %.1fs', $area === self::ADMIN ? 'admin' : 'storefront', microtime(true) - $total));
+        $this->say(sprintf(
+            'rustpack: all %s themes done in %.1fs',
+            $area === self::ADMIN ? 'admin' : 'storefront',
+            microtime(true) - $total
+        ));
     }
 
     /**
@@ -210,8 +283,10 @@ class BuildBundles
      * one line in the log. Everything is kept when what is in use is not known, or when it names
      * none of the deployed themes or none of the deployed languages (then the answer cannot be right).
      *
-     * @param array<string, string[]> $deployed theme => languages
-     * @param array{themes: array<string, int>, locales: array<string, int>} $named themes and languages named on the deploy command, as keys
+     * @param string $area
+     * @param array<string,string[]> $deployed theme => languages
+     * @param array{themes:array<string,int>,locales:array<string,int>} $named themes and languages
+     *        named on the deploy command, as keys
      * @return array<string, string[]>
      */
     private function inUseOnly(string $area, array $deployed, array $named): array
@@ -221,27 +296,38 @@ class BuildBundles
         }
         $use = $this->inUse->of($area);
         if ($use === null) {
-            $this->say(sprintf('rustpack: %s: every deployed theme and language is built (%s)', $area, $this->inUse->why()));
+            $this->say(sprintf(
+                'rustpack: %s: every deployed theme and language is built (%s)',
+                $area,
+                $this->inUse->why()
+            ));
             return $deployed;
         }
         $build = [];
         $skipped = [];
         foreach ($deployed as $theme => $locales) {
             $used = $use['themes'] === null || isset($use['themes'][$theme]) || isset($named['themes'][$theme])
-                ? array_values(array_filter($locales, static fn(string $l): bool => isset($use['locales'][$l]) || isset($named['locales'][$l])))
+                ? array_values(array_filter(
+                    $locales,
+                    static fn(string $l): bool => isset($use['locales'][$l]) || isset($named['locales'][$l])
+                ))
                 : [];
             if ($used) {
                 $build[$theme] = $used;
             }
             foreach (array_diff($locales, $used) as $locale) {
-                // an answer this deploy already gave stays: the deploy may have built it because it was named
+                // an answer this deploy already gave stays:
+                // the deploy may have built it because it was named
                 if (!$this->onlyMissing || !$this->answered($area . '/' . $theme . '/' . $locale)) {
                     $skipped[] = $theme . '/' . $locale;
                 }
             }
         }
         if (!$build) {
-            $this->say(sprintf('rustpack: %s: every deployed theme and language is built (none of them is among those in use)', $area));
+            $this->say(sprintf(
+                'rustpack: %s: every deployed theme and language is built (none of them is among those in use)',
+                $area
+            ));
             return $deployed;
         }
         $marked = 0;
@@ -250,7 +336,8 @@ class BuildBundles
         }
         if ($skipped) {
             $this->say(sprintf(
-                'rustpack: %s: not in use, not built (%d of %d marked): %s. Read from the database this deploy is connected to; set %s to 1 to build everything.',
+                'rustpack: %s: not in use, not built (%d of %d marked): %s. '
+                . 'Read from the database this deploy is connected to; set %s to 1 to build everything.',
                 $area,
                 $marked,
                 count($skipped),
@@ -262,10 +349,12 @@ class BuildBundles
     }
 
     /**
-     * `$contexts` without the themes and languages that already have this deploy's answer. All of
-     * it when the build is not asked for what is missing only.
+     * `$contexts` without the themes and languages that already have this deploy's answer.
      *
-     * @param array<string, string[]> $contexts theme => languages
+     * All of it when the build is not asked for what is missing only.
+     *
+     * @param string $area
+     * @param array<string,string[]> $contexts theme => languages
      * @return array<string, string[]>
      */
     private function missing(string $area, array $contexts): array
@@ -275,7 +364,10 @@ class BuildBundles
         }
         $left = [];
         foreach ($contexts as $theme => $locales) {
-            $open = array_values(array_filter($locales, fn(string $l): bool => !$this->answered($area . '/' . $theme . '/' . $l)));
+            $open = array_values(array_filter(
+                $locales,
+                fn(string $l): bool => !$this->answered($area . '/' . $theme . '/' . $l)
+            ));
             if ($open) {
                 $left[$theme] = $open;
             }
@@ -284,8 +376,13 @@ class BuildBundles
     }
 
     /**
+     * Whether `rustpack/` of a theme and language already holds this deploy's answer.
+     *
      * True when `rustpack/` of this theme and language holds the manifest or the marker of the
      * deploy version that is deployed now. Whether its files are whole is the self-check's job.
+     *
+     * @param string $context
+     * @return bool
      */
     private function answered(string $context): bool
     {
@@ -293,9 +390,12 @@ class BuildBundles
         if ($version === '') {
             return false;
         }
-        $dir = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)->getAbsolutePath($context . '/rustpack');
+        $dir = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
+            ->getAbsolutePath($context . '/rustpack');
         foreach (['manifest.json', 'skip.json'] as $file) {
-            $data = is_file($dir . '/' . $file) ? json_decode((string) file_get_contents($dir . '/' . $file), true) : null;
+            $data = is_file($dir . '/' . $file)
+                ? json_decode((string) file_get_contents($dir . '/' . $file), true)
+                : null;
             if (is_array($data) && (string) ($data['deployed_version'] ?? '') === $version) {
                 return true;
             }
@@ -306,6 +406,9 @@ class BuildBundles
     /**
      * Replaces `rustpack/` of a theme and language that is not built by the marker
      * `rustpack:status` reads. A marker that cannot be written only changes what the status says.
+     *
+     * @param string $context
+     * @return bool
      */
     private function markNotInUse(string $context): bool
     {
@@ -329,10 +432,24 @@ class BuildBundles
     }
 
     /**
+     * Builds the bundles of one theme and saves their integrity hashes.
+     *
+     * @param string $area
+     * @param string $root
+     * @param string $theme
      * @param string[] $locales
+     * @param int $threads
+     * @param string|null $previous
+     * @return void
      */
-    private function buildTheme(string $area, string $root, string $theme, array $locales, int $threads, ?string $previous): void
-    {
+    private function buildTheme(
+        string $area,
+        string $root,
+        string $theme,
+        array $locales,
+        int $threads,
+        ?string $previous
+    ): void {
         $r = $this->binary->build($root, $area, $theme, $locales, $threads, $previous, $this->switches);
         if ($r['exit'] !== 0) {
             $this->removeOutput($area, $theme, $locales);
@@ -356,7 +473,14 @@ class BuildBundles
             $this->say('rustpack: ' . $theme . ' SRI save failed, bundles removed: ' . $e->getMessage(), true);
             return;
         }
-        $this->say(sprintf('rustpack: %s/%s %d locale(s) in %.1fs, %d SRI hashes saved', $area, $theme, count($locales), $r['seconds'], $count));
+        $this->say(sprintf(
+            'rustpack: %s/%s %d locale(s) in %.1fs, %d SRI hashes saved',
+            $area,
+            $theme,
+            count($locales),
+            $r['seconds'],
+            $count
+        ));
         if ($area === self::STOREFRONT) {
             // the full file check happens here, at deploy, so that no storefront request has to do it
             $verified = 0;
@@ -364,16 +488,28 @@ class BuildBundles
                 try {
                     $verified += $this->selfCheck->stamp($area . '/' . $theme . '/' . $locale) ? 1 : 0;
                 } catch (\Throwable $e) {
-                    $this->say('rustpack: ' . $area . '/' . $theme . '/' . $locale . ' not verified: ' . $e->getMessage(), true);
+                    $this->say(
+                        'rustpack: ' . $area . '/' . $theme . '/' . $locale . ' not verified: ' . $e->getMessage(),
+                        true
+                    );
                 }
             }
-            $this->say(sprintf('rustpack: %s/%s %d of %d locale(s) verified for storefront pages', $area, $theme, $verified, count($locales)));
+            $this->say(sprintf(
+                'rustpack: %s/%s %d of %d locale(s) verified for storefront pages',
+                $area,
+                $theme,
+                $verified,
+                count($locales)
+            ));
         }
     }
 
     /**
-     * The behaviour feature switches for the binary's environment, `name=1,name=0`. When the
-     * configuration cannot be read every feature is off for this build.
+     * The behaviour feature switches for the binary's environment, `name=1,name=0`.
+     *
+     * When the configuration cannot be read every feature is off for this build.
+     *
+     * @return string
      */
     private function readSwitches(): string
     {
@@ -395,6 +531,9 @@ class BuildBundles
      * The pub/static of the release `current` points at, for carry-forward. The static deploy runs
      * before deploy:symlink, so `current` is still the previous release. Null when there is none or
      * when `current` already is this release (the binary would refuse it).
+     *
+     * @param string $root
+     * @return string|null
      */
     private function previousStatic(string $root): ?string
     {
@@ -417,7 +556,12 @@ class BuildBundles
     }
 
     /**
+     * Saves the integrity hashes of the bundle files of one theme's languages.
+     *
+     * @param string $area
+     * @param string $theme
      * @param string[] $locales
+     * @return int
      */
     private function saveIntegrity(string $area, string $theme, array $locales): int
     {
@@ -430,12 +574,14 @@ class BuildBundles
                 // the binary built nothing for this theme (its pages do not load RequireJS)
                 continue;
             }
-            $manifest = json_decode((string) @file_get_contents($dir . '/manifest.json'), true);
+            $manifest = is_file($dir . '/manifest.json')
+                ? json_decode((string) file_get_contents($dir . '/manifest.json'), true)
+                : null;
             if (!is_array($manifest)) {
                 throw new \RuntimeException('no manifest for ' . $context);
             }
             $bunch = [];
-            $entries = array_merge([$manifest['core'] ?? []], array_values((array) ($manifest['handles'] ?? [])));
+            $entries = [$manifest['core'] ?? [], ...array_values((array) ($manifest['handles'] ?? []))];
             foreach ($entries as $e) {
                 foreach ([(string) ($e['file'] ?? ''), (string) ($e['min_file'] ?? '')] as $f) {
                     if ($f === '' || str_contains($f, '/')) {
@@ -456,13 +602,20 @@ class BuildBundles
     }
 
     /**
-     * The integrity hash of one bundle file. The two names of a bundle, and the same bundle in
-     * every language folder, are one file on disk (hardlinks): it is read and hashed once per deploy.
+     * The integrity hash of one bundle file.
+     *
+     * The two names of a bundle, and the same bundle in every language folder, are one file on disk
+     * (hardlinks): it is read and hashed once per deploy.
+     *
+     * @param string $file
+     * @return string
      */
     private function integrity(string $file): string
     {
-        $stat = @stat($file);
-        $key = is_array($stat) && $stat['ino'] > 0 ? $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['size'] . ':' . $stat['mtime'] . ':' . $stat['ctime'] : null;
+        $stat = is_file($file) ? stat($file) : false;
+        $key = is_array($stat) && $stat['ino'] > 0
+            ? $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['size'] . ':' . $stat['mtime'] . ':' . $stat['ctime']
+            : null;
         if ($key !== null && isset($this->integrityOf[$key])) {
             return $this->integrityOf[$key];
         }
@@ -474,7 +627,12 @@ class BuildBundles
     }
 
     /**
+     * Removes `rustpack/` of each given language of one theme.
+     *
+     * @param string $area
+     * @param string $theme
      * @param string[] $locales
+     * @return void
      */
     private function removeOutput(string $area, string $theme, array $locales): void
     {
@@ -492,8 +650,12 @@ class BuildBundles
     }
 
     /**
+     * Whether `$value` is not in `$exclude` and is in `$include` (or `$include` is empty or holds 'all').
+     *
+     * @param string $value
      * @param string[] $include
      * @param string[] $exclude
+     * @return bool
      */
     private function allowed(string $value, array $include, array $exclude): bool
     {
@@ -503,6 +665,13 @@ class BuildBundles
         return in_array('all', $include, true) || $include === [] || in_array($value, $include, true);
     }
 
+    /**
+     * Logs the message (as an error when `$error`), and also writes it to the console on the CLI.
+     *
+     * @param string $message
+     * @param bool $error
+     * @return void
+     */
     private function say(string $message, bool $error = false): void
     {
         $error ? $this->logger->error($message) : $this->logger->info($message);

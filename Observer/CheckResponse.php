@@ -22,6 +22,14 @@ use Storeframe\Rustpack\Model\StepBack;
  */
 class CheckResponse implements ObserverInterface
 {
+    /**
+     * Constructor.
+     *
+     * @param PageState $pageState
+     * @param ResponseCheck $responseCheck
+     * @param StepBack $stepBack
+     * @param LoggerInterface $logger
+     */
     public function __construct(
         private readonly PageState $pageState,
         private readonly ResponseCheck $responseCheck,
@@ -30,6 +38,9 @@ class CheckResponse implements ObserverInterface
     ) {
     }
 
+    /**
+     * @inheritdoc
+     */
     public function execute(Observer $observer): void
     {
         $page = $this->pageState->get();
@@ -38,14 +49,20 @@ class CheckResponse implements ObserverInterface
         }
         try {
             $response = $observer->getEvent()->getData('response');
-            if (!is_object($response) || !method_exists($response, 'getBody') || !method_exists($response, 'getHttpResponseCode')) {
+            if (!is_object($response)
+                || !method_exists($response, 'getBody')
+                || !method_exists($response, 'getHttpResponseCode')
+            ) {
                 return;
             }
             if ((int) $response->getHttpResponseCode() !== 200) {
                 return;
             }
             $type = method_exists($response, 'getHeader') ? $response->getHeader('Content-Type') : null;
-            if (is_object($type) && method_exists($type, 'getFieldValue') && stripos((string) $type->getFieldValue(), 'text/html') === false) {
+            if (is_object($type)
+                && method_exists($type, 'getFieldValue')
+                && stripos((string) $type->getFieldValue(), 'text/html') === false
+            ) {
                 return;
             }
             $body = (string) $response->getBody();
@@ -53,7 +70,13 @@ class CheckResponse implements ObserverInterface
             if ($body === '' || stripos($body, '<head') === false) {
                 return;
             }
-            $reason = $this->responseCheck->problem($body, $page['bundles'], $page['requirejs'], $page['fallback'], $page['config']);
+            $reason = $this->responseCheck->problem(
+                $body,
+                $page['bundles'],
+                $page['requirejs'],
+                $page['fallback'],
+                $page['config']
+            );
             if ($reason !== null && $this->stepBack->record($page['context'], $page['store'], $page['page'], $reason)) {
                 $this->logger->warning(sprintf(
                     'rustpack: storefront step-back, %s on %s (store view %s, page type %s) until the next deploy',
