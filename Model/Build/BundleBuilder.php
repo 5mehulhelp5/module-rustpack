@@ -14,6 +14,7 @@ use Storeframe\Rustpack\Model\Binary;
 use Storeframe\Rustpack\Model\InUse;
 use Storeframe\Rustpack\Model\SelfCheck;
 use Symfony\Component\Console\Output\ConsoleOutput;
+use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * The rustpack build: builds the bundles of the deployed admin themes and adds their hashes to
@@ -77,17 +78,28 @@ class BundleBuilder
     private ?string $switches = null;
 
     /**
+     * Where this build writes what it says besides the log: the output of `rustpack:build`, or null.
+     *
+     * @var OutputInterface|null
+     */
+    private ?OutputInterface $output = null;
+
+    /**
      * The build itself. `$options` are those of the static content deploy command (an empty list:
      * everything deployed). With `$onlyMissing` a theme and language that already has the bundles
-     * or the marker of this deploy is left alone, so a second start costs nothing. Never throws.
+     * or the marker of this deploy is left alone, so a second start costs nothing. With `$output`
+     * (a command's output) what the build says goes there besides the log, instead of to the console
+     * of the process. Never throws.
      *
      * @param array<string,mixed> $options
      * @param bool $onlyMissing
+     * @param OutputInterface|null $output
      * @return void
      */
-    public function build(array $options, bool $onlyMissing = false): void
+    public function build(array $options, bool $onlyMissing = false, ?OutputInterface $output = null): void
     {
         $this->onlyMissing = $onlyMissing;
+        $this->output = $output;
         try {
             $this->run($options);
         } catch (\Throwable $e) {
@@ -95,6 +107,7 @@ class BundleBuilder
         } finally {
             $this->onlyMissing = false;
             $this->switches = null;
+            $this->output = null;
         }
     }
 
@@ -651,7 +664,9 @@ class BundleBuilder
     }
 
     /**
-     * Logs the message (as an error when `$error`), and also writes it to the console on the CLI.
+     * Logs the message (as an error when `$error`), and also writes it to the build's output.
+     *
+     * Without an output it goes to the console on the CLI.
      *
      * @param string $message
      * @param bool $error
@@ -660,7 +675,9 @@ class BundleBuilder
     private function say(string $message, bool $error = false): void
     {
         $error ? $this->logger->error($message) : $this->logger->info($message);
-        if (PHP_SAPI === 'cli') {
+        if ($this->output !== null) {
+            $this->output->writeln($message);
+        } elseif (PHP_SAPI === 'cli') {
             (new ConsoleOutput())->writeln($message);
         }
     }

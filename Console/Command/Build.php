@@ -16,6 +16,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  * A theme and language that already has this deploy's bundles is left alone, so running it after
  * Magento's own static content deploy costs one start of Magento and builds nothing. Always exits
  * with success, and so never fails a deploy: a failed build leaves pages loading the normal way.
+ * What the build says goes to the log and to this command's output (`-q` silences the output).
  */
 class Build extends Command
 {
@@ -47,7 +48,7 @@ class Build extends Command
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $this->bundleBuilder->build([self::JOBS => (int) $input->getOption(self::JOBS)], true);
+        $this->bundleBuilder->build([self::JOBS => (int) $input->getOption(self::JOBS)], true, $output);
         return Command::SUCCESS;
     }
 }

@@ -34,6 +34,7 @@ use Storeframe\Rustpack\Model\SelfCheck;
 use Storeframe\Rustpack\Model\StepBack;
 use Storeframe\Rustpack\Plugin\BuildBundles;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -1207,6 +1208,27 @@ class BuildBundlesAreasTest extends TestCase
             ['builds' => 0, 'a theme fails' => 0],
             $codes,
             'new: rustpack:build exits 0, also when a build fails'
+        );
+    }
+
+    public function testOwnCommandWritesToItsOutput(): void
+    {
+        // rustpack:build writes what it says to the command's output (so -q silences it); the log is unchanged
+        $said = [];
+        $levels = ['normal' => OutputInterface::VERBOSITY_NORMAL, 'quiet' => OutputInterface::VERBOSITY_QUIET];
+        foreach ($levels as $name => $level) {
+            $r = $this->release(self::ON);
+            $input = $this->createStub(InputInterface::class);
+            $input->method('getOption')->willReturn('2');
+            $output = new BufferedOutput($level);
+            (new \ReflectionMethod(Build::class, 'execute'))->invoke(new Build($r['builder']), $input, $output);
+            $lines = array_values(array_filter(explode("\n", preg_replace('/\d+\.\ds/', 'Ns', $output->fetch()))));
+            $said[$name] = [$lines === (array) $r['log'], $lines === [], count((array) $r['log']) > 3];
+        }
+        self::assertSame(
+            ['normal' => [true, false, true], 'quiet' => [false, true, true]],
+            $said,
+            'new: rustpack:build says through its own output what it logs; -q leaves the output empty, not the log'
         );
     }
 
