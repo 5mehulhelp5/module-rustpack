@@ -212,6 +212,12 @@ class Binary
                 }
             }
         } finally {
+            // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
+            if (proc_get_status($proc)['running']) {
+                // left early (an error): stop it, or proc_close() would wait for it
+                // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process started above
+                proc_terminate($proc, 9);
+            }
             fclose($pipes[1]);
             fclose($pipes[2]);
             // phpcs:ignore Magento2.Security.InsecureFunction -- releases the process started above
