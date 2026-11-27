@@ -1,474 +1,522 @@
 <?php
 declare(strict_types=1);
 
+namespace Storeframe\Rustpack\Test\Unit\Observer;
+
+use Magento\Backend\Model\Auth\Session;
+use Magento\Framework\App\ActionFlag;
+use Magento\Framework\App\CacheInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\Request\Http as HttpRequest;
+use Magento\Framework\App\Response\Http as HttpResponse;
+use Magento\Framework\App\State;
+use Magento\Framework\App\View\Deployment\Version\StorageInterface;
+use Magento\Framework\Event;
+use Magento\Framework\Event\Observer;
+use Magento\Framework\Filesystem;
+use Magento\Framework\Message\Collection;
+use Magento\Framework\Message\ManagerInterface;
+use Magento\Framework\Message\MessageInterface;
+use Magento\Framework\Message\Notice;
+use Magento\Framework\View\Layout\ProcessorInterface;
+use Magento\Framework\View\LayoutInterface;
+use Magento\Framework\View\Model\Layout\Merge;
+use PHPUnit\Framework\TestCase;
+use Storeframe\Rustpack\Model\PrerenderGuard;
+use Storeframe\Rustpack\Model\PrerenderMessages;
+use Storeframe\Rustpack\Model\SelfCheck;
+use Storeframe\Rustpack\Observer\GuardPrerender;
+use Storeframe\Rustpack\Test\Unit\Model\Fixture\GetOnlyAction;
+
 /**
- * Standalone check of Observer/GuardPrerender.php (no PHPUnit, no Magento needed): with the switch
- * rustpack/admin/prerender, a top-level request the browser marks as a prerender is refused with
- * an empty 409 unless the rule of Model/PrerenderGuard lets it run; off, nothing is touched.
- *   php app/code/Storeframe/Rustpack/Test/Unit/Observer/GuardPrerenderTest.php
- * Exit code 0 when every case passes, 1 otherwise.
+ * Observer/GuardPrerender.php: with the switch rustpack/admin/prerender, a top-level request the
+ * browser marks as a prerender is refused with an empty 409 unless the rule of Model/PrerenderGuard
+ * lets it run; off, nothing is touched. The session's messages are core's own Collection and
+ * messages, so a sticky notice survives clear() as it does on a shop.
  */
+class GuardPrerenderTest extends TestCase
+{
+    private const PRERENDER = ['Sec-Purpose' => 'prefetch;prerender', 'Sec-Fetch-Dest' => 'document'];
+    private const ON = [SelfCheck::XML_ADMIN_ENABLED => true, SelfCheck::XML_PRERENDER => true];
+    private const NO_DISPATCH = [['', 'no-dispatch', true]];
+    private const UNTOUCHED = [
+        'flags' => [], 'response' => [], 'session' => 0, 'layout' => [], 'messages' => [], 'left' => [], 'end' => [],
+    ];
 
-namespace Magento\Framework\App\Config {
-    interface ScopeConfigInterface
+    /**
+     * The response calls of a refusal with this reason.
+     *
+     * @param string $reason
+     * @return string[]
+     */
+    private static function refused(string $reason): array
     {
-        public function isSetFlag(string $path): bool;
-    }
-}
-
-namespace Magento\Framework\App {
-    interface CacheInterface
-    {
-    }
-
-    class State
-    {
-    }
-
-    interface ActionInterface
-    {
-        public const FLAG_NO_DISPATCH = 'no-dispatch';
+        return ['clearBody', 'code 409', 'header X-Rustpack-Prerender: ' . $reason . ' (replace)'];
     }
 
-    class ActionFlag
+    /**
+     * A session message as core makes one; a text that starts with `sticky` makes it sticky.
+     *
+     * @param string $text
+     * @return MessageInterface
+     */
+    private static function message(string $text): MessageInterface
     {
-        /** @var array<int, array{0: string, 1: string, 2: bool}> */
-        public array $set = [];
-
-        public function set(string $action, string $flag, bool $value): void
-        {
-            $this->set[] = [$action, $flag, $value];
-        }
-    }
-}
-
-namespace Magento\Framework\App\Action {
-    use Magento\Framework\App\ActionInterface;
-
-    interface HttpHeadActionInterface extends ActionInterface
-    {
+        $message = new Notice($text);
+        $message->setIsSticky(str_starts_with($text, 'sticky'));
+        return $message;
     }
 
-    interface HttpGetActionInterface extends HttpHeadActionInterface
+    /**
+     * The texts of the messages that wait in the collection, in core's order.
+     *
+     * @param Collection $collection
+     * @return string[]
+     */
+    private static function texts(Collection $collection): array
     {
+        return array_map(static fn(MessageInterface $m): string => (string) $m->getText(), $collection->getItems());
     }
 
-    interface HttpPostActionInterface extends ActionInterface
+    /**
+     * What `$layout->getUpdate()` returns: core's Merge, the class that has pageHandleExists(); every
+     * handle asked for is recorded.
+     *
+     * @param bool $page whether the page handle exists
+     * @param string[] $asked
+     * @return ProcessorInterface
+     */
+    private function layoutUpdate(bool $page, array &$asked): ProcessorInterface
     {
+        $update = $this->createStub(Merge::class);
+        $update->method('pageHandleExists')->willReturnCallback(
+            static function ($handle) use ($page, &$asked): bool {
+                $asked[] = $handle;
+                return $page;
+            }
+        );
+        return $update;
     }
-}
-
-namespace Magento\Framework\App\Request {
-    class Http
-    {
-        /** @param array<string, string> $headers */
-        public function __construct(private readonly array $headers = [], private readonly string $fullActionName = 'Catalog_Product_Index')
-        {
-        }
-
-        /** As Magento's: the value, or false when the request has no such header. */
-        public function getHeader(string $name, $default = false)
-        {
-            return $this->headers[$name] ?? $default;
-        }
-
-        public function getFullActionName(): string
-        {
-            return $this->fullActionName;
-        }
-    }
-}
-
-namespace Magento\Framework\App\Response {
-    class Http
-    {
-        /** @var string[] every call, in order */
-        public array $calls = [];
-
-        public function clearBody(): self
-        {
-            $this->calls[] = 'clearBody';
-            return $this;
-        }
-
-        public function setHttpResponseCode(int $code): self
-        {
-            $this->calls[] = 'code ' . $code;
-            return $this;
-        }
-
-        public function setHeader(string $name, string $value, bool $replace = false): self
-        {
-            $this->calls[] = 'header ' . $name . ': ' . $value . ($replace ? ' (replace)' : '');
-            return $this;
-        }
-    }
-}
-
-namespace Magento\Framework\ObjectManager {
-    interface ResetAfterRequestInterface
-    {
-    }
-}
-
-namespace Magento\Store\Model {
-    interface ScopeInterface
-    {
-        public const SCOPE_STORE = 'store';
-    }
-}
-
-namespace Magento\Framework\App\View\Deployment\Version {
-    interface StorageInterface
-    {
-    }
-}
-
-namespace Magento\Framework {
-    class Filesystem
-    {
-    }
-
-    class DataObject
-    {
-        public function __construct(private array $data = [])
-        {
-        }
-
-        public function getData(string $key)
-        {
-            return $this->data[$key] ?? null;
-        }
-    }
-}
-
-namespace Magento\Framework\Event {
-    class Observer
-    {
-        public function __construct(private readonly \Magento\Framework\DataObject $event)
-        {
-        }
-
-        public function getEvent(): \Magento\Framework\DataObject
-        {
-            return $this->event;
-        }
-    }
-
-    interface ObserverInterface
-    {
-    }
-}
-
-namespace Magento\Backend\Model\Auth {
-    class Session
-    {
-        public int $asked = 0;
-
-        public function __construct(private readonly bool $loggedIn)
-        {
-        }
-
-        public function isLoggedIn(): bool
-        {
-            $this->asked++;
-            return $this->loggedIn;
-        }
-    }
-}
-
-namespace Magento\Framework\Message {
-    interface ManagerInterface
-    {
-        public function getMessages(bool $clear = false);
-    }
-
-    /** A message as core's: a text and the sticky mark. */
-    class StandInMessage
-    {
-        public function __construct(public readonly string $text, private readonly bool $sticky = false)
-        {
-        }
-
-        public function getIsSticky(): bool
-        {
-            return $this->sticky;
-        }
-    }
-
-    /** The three methods of core's Collection that are used, with core's rule: clear() leaves sticky messages. */
-    class StandInCollection
-    {
-        /** @var StandInMessage[] */
-        private array $items = [];
-
-        public function addMessage(StandInMessage $message): self
-        {
-            $this->items[] = $message;
-            return $this;
-        }
-
-        public function clear(): self
-        {
-            $this->items = array_values(array_filter($this->items, static fn(StandInMessage $m): bool => $m->getIsSticky()));
-            return $this;
-        }
-
-        public function getItems(): array
-        {
-            return $this->items;
-        }
-    }
-}
-
-namespace Magento\Framework\View {
-    interface LayoutInterface
-    {
-        public function getUpdate();
-    }
-}
-
-namespace {
-    use Magento\Backend\Model\Auth\Session;
-    use Magento\Framework\App\Action\HttpGetActionInterface;
-    use Magento\Framework\App\Action\HttpPostActionInterface;
-    use Magento\Framework\App\ActionFlag;
-    use Magento\Framework\App\ActionInterface;
-    use Magento\Framework\App\CacheInterface;
-    use Magento\Framework\App\Config\ScopeConfigInterface;
-    use Magento\Framework\App\Request\Http as HttpRequest;
-    use Magento\Framework\App\Response\Http as HttpResponse;
-    use Magento\Framework\App\State;
-    use Magento\Framework\App\View\Deployment\Version\StorageInterface;
-    use Magento\Framework\DataObject;
-    use Magento\Framework\Event\Observer;
-    use Magento\Framework\Filesystem;
-    use Magento\Framework\Message\ManagerInterface;
-    use Magento\Framework\View\LayoutInterface;
-    use Magento\Framework\Message\StandInCollection;
-    use Magento\Framework\Message\StandInMessage;
-    use Storeframe\Rustpack\Model\PrerenderGuard;
-    use Storeframe\Rustpack\Model\PrerenderMessages;
-    use Storeframe\Rustpack\Model\SelfCheck;
-    use Storeframe\Rustpack\Observer\GuardPrerender;
-
-    require_once __DIR__ . '/../../../Model/SelfCheck.php';
-    require_once __DIR__ . '/../../../Model/PrerenderGuard.php';
-    require_once __DIR__ . '/../../../Model/PrerenderMessages.php';
-    require_once __DIR__ . '/../../../Observer/GuardPrerender.php';
-
-    $failures = 0;
-    $checks = 0;
-    $check = static function (string $name, mixed $expected, mixed $actual) use (&$failures, &$checks): void {
-        $checks++;
-        if ($expected !== $actual) {
-            $failures++;
-            fwrite(STDERR, sprintf("FAIL %s\n  expected %s\n  actual   %s\n", $name, var_export($expected, true), var_export($actual, true)));
-        }
-    };
-
-    class GetOnlyAction implements HttpGetActionInterface
-    {
-    }
-
-    class GetAndPostAction implements HttpGetActionInterface, HttpPostActionInterface
-    {
-    }
-
-    class PlainAction implements ActionInterface
-    {
-    }
-
-    const PRERENDER = ['Sec-Purpose' => 'prefetch;prerender', 'Sec-Fetch-Dest' => 'document'];
-    const ON = [SelfCheck::XML_ADMIN_ENABLED => true, SelfCheck::XML_PRERENDER => true];
 
     /**
      * One request through the observer.
      *
+     * Options: loggedIn, action, page, messages (count of one-time messages that wait), waiting (texts),
+     * addedEarlier, addedLater, layoutThrows, messagesThrow, request.
+     *
      * @param array<string, bool> $flags config path => on
      * @param array<string, string> $headers
-     * @param array{loggedIn?: bool, action?: ?object, page?: bool, messages?: int, layoutThrows?: bool, request?: object} $o
-     * @return array{flags: array, response: string[], session: int, layout: string[], messages: array}
+     * @param array<string, mixed> $o
+     * @return array<string, mixed>
      */
-    $run = static function (array $flags, array $headers, array $o = []): array {
-        $config = new class($flags) implements ScopeConfigInterface {
-            public function __construct(private readonly array $flags)
-            {
-            }
+    private function guard(array $flags, array $headers, array $o = []): array
+    {
+        $config = $this->createStub(ScopeConfigInterface::class);
+        $config->method('isSetFlag')->willReturnCallback(static fn($path): bool => !empty($flags[$path]));
+        $selfCheck = new SelfCheck(
+            $config,
+            $this->createStub(State::class),
+            $this->createStub(Filesystem::class),
+            $this->createStub(StorageInterface::class),
+            $this->createStub(CacheInterface::class)
+        );
 
-            public function isSetFlag(string $path): bool
-            {
-                return !empty($this->flags[$path]);
+        $flagsSet = [];
+        $actionFlag = $this->createStub(ActionFlag::class);
+        $actionFlag->method('set')->willReturnCallback(
+            static function ($action, $flag, $value) use (&$flagsSet): void {
+                $flagsSet[] = [$action, $flag, $value];
             }
-        };
-        $selfCheck = new SelfCheck($config, new State(), new Filesystem(), new class implements StorageInterface {
-        }, new class implements CacheInterface {
-        });
-        $actionFlag = new ActionFlag();
-        $response = new HttpResponse();
-        $session = new Session($o['loggedIn'] ?? true);
-        $collection = new StandInCollection();
+        );
+
+        $calls = [];
+        $response = $this->createStub(HttpResponse::class);
+        $response->method('clearBody')->willReturnCallback(
+            static function () use (&$calls, &$response) {
+                $calls[] = 'clearBody';
+                return $response;
+            }
+        );
+        $response->method('setHttpResponseCode')->willReturnCallback(
+            static function ($code) use (&$calls, &$response) {
+                $calls[] = 'code ' . $code;
+                return $response;
+            }
+        );
+        $response->method('setHeader')->willReturnCallback(
+            static function ($name, $value, $replace = false) use (&$calls, &$response) {
+                $calls[] = 'header ' . $name . ': ' . $value . ($replace ? ' (replace)' : '');
+                return $response;
+            }
+        );
+
+        $sessionAsked = 0;
+        $loggedIn = $o['loggedIn'] ?? true;
+        $session = $this->createStub(Session::class);
+        $session->method('isLoggedIn')->willReturnCallback(
+            static function () use (&$sessionAsked, $loggedIn): bool {
+                $sessionAsked++;
+                return $loggedIn;
+            }
+        );
+
+        $collection = new Collection();
         foreach ($o['waiting'] ?? array_fill(0, $o['messages'] ?? 0, 'one-time') as $text) {
-            $collection->addMessage(new StandInMessage($text, str_starts_with($text, 'sticky')));
+            $collection->addMessage(self::message($text));
         }
-        $messages = new class($collection, $o['messagesThrow'] ?? false) implements ManagerInterface {
-            /** @var bool[] the `clear` argument of every call */
-            public array $calls = [];
-
-            public function __construct(private readonly StandInCollection $collection, private readonly bool $throws)
-            {
-            }
-
-            public function getMessages(bool $clear = false)
-            {
-                $this->calls[] = $clear;
-                if ($this->throws) {
+        $messageCalls = [];
+        $throws = $o['messagesThrow'] ?? false;
+        $messages = $this->createStub(ManagerInterface::class);
+        $messages->method('getMessages')->willReturnCallback(
+            static function ($clear = false) use (&$messageCalls, $throws, $collection): Collection {
+                $messageCalls[] = $clear;
+                if ($throws) {
                     throw new \RuntimeException('session not available');
                 }
-                return $this->collection;
+                return $collection;
             }
-        };
+        );
         $holder = new PrerenderMessages($messages);
         if (isset($o['addedEarlier'])) {
             // the start of the request, then another predispatch observer that runs before the guard
             $holder->snapshot();
             foreach ($o['addedEarlier'] as $text) {
-                $collection->addMessage(new StandInMessage($text, str_starts_with($text, 'sticky')));
+                $collection->addMessage(self::message($text));
             }
         }
-        $layout = new class($o['page'] ?? true, $o['layoutThrows'] ?? false) implements LayoutInterface {
-            /** @var string[] every handle asked for */
-            public array $asked = [];
 
-            public function __construct(private readonly bool $page, private readonly bool $throws)
-            {
-            }
-
-            public function getUpdate()
-            {
-                if ($this->throws) {
+        $asked = [];
+        $page = $o['page'] ?? true;
+        $layoutThrows = $o['layoutThrows'] ?? false;
+        $layout = $this->createStub(LayoutInterface::class);
+        $layout->method('getUpdate')->willReturnCallback(
+            function () use ($page, $layoutThrows, &$asked): ProcessorInterface {
+                if ($layoutThrows) {
                     throw new \RuntimeException('layout not available');
                 }
-                return new class($this) {
-                    public function __construct(private readonly object $owner)
-                    {
-                    }
-
-                    public function pageHandleExists($handle)
-                    {
-                        return $this->owner->exists($handle);
-                    }
-                };
+                return $this->layoutUpdate($page, $asked);
             }
+        );
 
-            public function exists(string $handle): bool
-            {
-                $this->asked[] = $handle;
-                return $this->page;
-            }
-        };
-        $observer = new GuardPrerender($selfCheck, new PrerenderGuard(), $actionFlag, $response, $session, $holder, $layout);
-        $observer->execute(new Observer(new DataObject([
-            'request' => $o['request'] ?? new HttpRequest($headers),
+        if (array_key_exists('request', $o)) {
+            $request = $o['request'];
+        } else {
+            $request = $this->createStub(HttpRequest::class);
+            $request->method('getHeader')->willReturnCallback(
+                // as Magento's: the value, or the default (false) when the request has no such header
+                static fn($name, $default = false) => $headers[$name] ?? $default
+            );
+            $request->method('getFullActionName')->willReturn('Catalog_Product_Index');
+        }
+
+        $observer = new GuardPrerender(
+            $selfCheck,
+            new PrerenderGuard(),
+            $actionFlag,
+            $response,
+            $session,
+            $holder,
+            $layout
+        );
+        $observer->execute(new Observer(['event' => new Event([
+            'request' => $request,
             'controller_action' => array_key_exists('action', $o) ? $o['action'] : new GetOnlyAction(),
-        ])));
-        $left = array_map(static fn(StandInMessage $m): string => $m->text, $collection->getItems());
+        ])]));
+        $left = self::texts($collection);
         foreach ($o['addedLater'] ?? [] as $text) {
             // another predispatch observer that runs after the guard, then the end of the request
-            $collection->addMessage(new StandInMessage($text, str_starts_with($text, 'sticky')));
+            $collection->addMessage(self::message($text));
         }
         $holder->settle();
-        return ['flags' => $actionFlag->set, 'response' => $response->calls, 'session' => $session->asked, 'layout' => $layout->asked,
-            'messages' => $messages->calls, 'left' => $left, 'end' => array_map(static fn(StandInMessage $m): string => $m->text, $collection->getItems())];
-    };
-    $refused = static fn(string $reason): array => ['clearBody', 'code 409', 'header X-Rustpack-Prerender: ' . $reason . ' (replace)'];
-    $noDispatch = [['', 'no-dispatch', true]];
-    $untouched = ['flags' => [], 'response' => [], 'session' => 0, 'layout' => [], 'messages' => [], 'left' => [], 'end' => []];
+        return [
+            'flags' => $flagsSet,
+            'response' => $calls,
+            'session' => $sessionAsked,
+            'layout' => $asked,
+            'messages' => $messageCalls,
+            'left' => $left,
+            'end' => self::texts($collection),
+        ];
+    }
 
-    // Switch off: nothing is touched, whatever the request says and whoever sends it.
-    $check('switch off, prerender headers, not signed in: nothing touched', $untouched,
-        $run([SelfCheck::XML_ADMIN_ENABLED => true], PRERENDER, ['loggedIn' => false]));
-    $check('switch off, an action that would be refused: nothing touched', $untouched,
-        $run([SelfCheck::XML_ADMIN_ENABLED => true], PRERENDER, ['action' => new PlainAction()]));
-    $check('switch on, rustpack disabled: nothing touched', $untouched,
-        $run([SelfCheck::XML_PRERENDER => true], PRERENDER, ['loggedIn' => false]));
-    $check('nothing set at all: nothing touched', $untouched, $run([], PRERENDER, ['loggedIn' => false]));
+    /**
+     * An action with no HTTP method interface.
+     *
+     * @return object
+     */
+    private static function plainAction(): object
+    {
+        return new class implements \Magento\Framework\App\ActionInterface {
+            /**
+             * @inheritdoc
+             */
+            public function execute()
+            {
+                return null;
+            }
+        };
+    }
 
-    // Switch on, a request that is not a top-level prerender: nothing is touched.
-    $check('on, normal page request: nothing touched', $untouched, $run(ON, [], ['loggedIn' => false, 'action' => new PlainAction()]));
-    $check('on, prefetch only: nothing touched', $untouched, $run(ON, ['Sec-Purpose' => 'prefetch', 'Sec-Fetch-Dest' => 'document'], ['action' => new PlainAction()]));
-    $check('on, a request from inside a prepared page (dest empty): nothing touched', $untouched,
-        $run(ON, ['Sec-Purpose' => 'prefetch;prerender', 'Sec-Fetch-Dest' => 'empty'], ['action' => new PlainAction()]));
-    $check('on, a request object of another kind: nothing touched', $untouched, $run(ON, PRERENDER, ['request' => new \stdClass(), 'loggedIn' => false]));
+    /**
+     * An action that takes GET and POST (the sign-out shape).
+     *
+     * @return object
+     */
+    private static function getAndPostAction(): object
+    {
+        return new class implements
+            \Magento\Framework\App\Action\HttpGetActionInterface,
+            \Magento\Framework\App\Action\HttpPostActionInterface
+        {
+            /**
+             * @inheritdoc
+             */
+            public function execute()
+            {
+                return null;
+            }
+        };
+    }
 
-    // Not signed in: refused before the layout or the messages are looked at.
-    $r = $run(ON, PRERENDER, ['loggedIn' => false]);
-    $check('not signed in: the action does not run', $noDispatch, $r['flags']);
-    $check('not signed in: empty 409 with the reason', $refused('no-session'), $r['response']);
-    $check('not signed in: layout and messages never asked', [[], []], [$r['layout'], $r['messages']]);
+    public function testSwitchOffTouchesNothing(): void
+    {
+        // Switch off: nothing is touched, whatever the request says and whoever sends it.
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard([SelfCheck::XML_ADMIN_ENABLED => true], self::PRERENDER, ['loggedIn' => false]),
+            'switch off, prerender headers, not signed in: nothing touched'
+        );
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard([SelfCheck::XML_ADMIN_ENABLED => true], self::PRERENDER, ['action' => self::plainAction()]),
+            'switch off, an action that would be refused: nothing touched'
+        );
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard([SelfCheck::XML_PRERENDER => true], self::PRERENDER, ['loggedIn' => false]),
+            'switch on, rustpack disabled: nothing touched'
+        );
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard([], self::PRERENDER, ['loggedIn' => false]),
+            'nothing set at all: nothing touched'
+        );
+    }
 
-    // Allowed: GET-only, a page layout of its own, signed in, no pending message.
-    $r = $run(ON, PRERENDER);
-    $check('allowed: the action runs', [], $r['flags']);
-    $check('allowed: the response is untouched', [], $r['response']);
-    $check('allowed: the page handle asked for is the lower-cased full action name', ['catalog_product_index'], $r['layout']);
-    $check('allowed: messages are read, never through the clearing call', [true, false], [$r['messages'] !== [], in_array(true, $r['messages'], true)]);
-    $r = $run(ON, ['Sec-Purpose' => 'prefetch;prerender']);
-    $check('allowed, dest header absent: the action runs', [[], []], [$r['flags'], $r['response']]);
+    public function testNotATopLevelPrerenderTouchesNothing(): void
+    {
+        // Switch on, a request that is not a top-level prerender: nothing is touched.
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard(self::ON, [], ['loggedIn' => false, 'action' => self::plainAction()]),
+            'on, normal page request: nothing touched'
+        );
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard(
+                self::ON,
+                ['Sec-Purpose' => 'prefetch', 'Sec-Fetch-Dest' => 'document'],
+                ['action' => self::plainAction()]
+            ),
+            'on, prefetch only: nothing touched'
+        );
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard(
+                self::ON,
+                ['Sec-Purpose' => 'prefetch;prerender', 'Sec-Fetch-Dest' => 'empty'],
+                ['action' => self::plainAction()]
+            ),
+            'on, a request from inside a prepared page (dest empty): nothing touched'
+        );
+        self::assertSame(
+            self::UNTOUCHED,
+            $this->guard(self::ON, self::PRERENDER, ['request' => new \stdClass(), 'loggedIn' => false]),
+            'on, a request object of another kind: nothing touched'
+        );
+    }
 
-    // Refused by the rule.
-    $r = $run(ON, PRERENDER, ['action' => new PlainAction()]);
-    $check('no method interface: refused', [$noDispatch, $refused('not-get')], [$r['flags'], $r['response']]);
-    $r = $run(ON, PRERENDER, ['action' => new GetAndPostAction()]);
-    $check('GET and POST: refused', [$noDispatch, $refused('not-get-only')], [$r['flags'], $r['response']]);
-    $r = $run(ON, PRERENDER, ['action' => null]);
-    $check('no action object: refused', [$noDispatch, $refused('not-get')], [$r['flags'], $r['response']]);
-    $r = $run(ON, PRERENDER, ['page' => false]);
-    $check('no page layout: refused', [$noDispatch, $refused('no-page')], [$r['flags'], $r['response']]);
-    $r = $run(ON, PRERENDER, ['messages' => 1]);
-    $check('a pending message: refused', [$noDispatch, $refused('message')], [$r['flags'], $r['response']]);
-    $check('a pending message: never read through the clearing call', false, in_array(true, $r['messages'], true));
-    $check('a pending message: it still waits', [['one-time'], ['one-time']], [$r['left'], $r['end']]);
+    public function testNotSignedInIsRefusedFirst(): void
+    {
+        // Not signed in: refused before the layout or the messages are looked at.
+        $r = $this->guard(self::ON, self::PRERENDER, ['loggedIn' => false]);
+        self::assertSame(self::NO_DISPATCH, $r['flags'], 'not signed in: the action does not run');
+        self::assertSame(self::refused('no-session'), $r['response'], 'not signed in: empty 409 with the reason');
+        self::assertSame(
+            [[], []],
+            [$r['layout'], $r['messages']],
+            'not signed in: layout and messages never asked'
+        );
+    }
 
-    // Sticky notices (core keeps them across every page render) do not block; one-time messages do.
-    $r = $run(ON, PRERENDER, ['waiting' => ['sticky notice']]);
-    $check('only a sticky notice waits: the action runs', [[], []], [$r['flags'], $r['response']]);
-    $check('only a sticky notice waits: it still waits', ['sticky notice'], $r['end']);
-    $r = $run(ON, PRERENDER, ['waiting' => ['sticky a', 'sticky b']]);
-    $check('several sticky notices: the action runs', [[], []], [$r['flags'], $r['response']]);
-    $r = $run(ON, PRERENDER, ['waiting' => ['sticky notice', 'saved']]);
-    $check('a sticky notice and a one-time message: refused', [$noDispatch, $refused('message')], [$r['flags'], $r['response']]);
-    $check('a sticky notice and a one-time message: both still wait', ['sticky notice', 'saved'], $r['end']);
+    public function testAllowedRequestRuns(): void
+    {
+        // Allowed: GET-only, a page layout of its own, signed in, no pending message.
+        $r = $this->guard(self::ON, self::PRERENDER);
+        self::assertSame([], $r['flags'], 'allowed: the action runs');
+        self::assertSame([], $r['response'], 'allowed: the response is untouched');
+        self::assertSame(
+            ['catalog_product_index'],
+            $r['layout'],
+            'allowed: the page handle asked for is the lower-cased full action name'
+        );
+        self::assertSame(
+            [true, false],
+            [$r['messages'] !== [], in_array(true, $r['messages'], true)],
+            'allowed: messages are read, never through the clearing call'
+        );
+        $r = $this->guard(self::ON, ['Sec-Purpose' => 'prefetch;prerender']);
+        self::assertSame([[], []], [$r['flags'], $r['response']], 'allowed, dest header absent: the action runs');
+    }
 
-    // A refusal leaves no new message behind: what other observers added in this request is taken back.
-    $r = $run(ON, PRERENDER, ['addedEarlier' => ['licence']]);
-    $check('added before the guard: refused (it is a one-time message that waits)', [$noDispatch, $refused('message')], [$r['flags'], $r['response']]);
-    $check('added before the guard: gone right after the refusal', [], $r['left']);
-    $r = $run(ON, PRERENDER, ['waiting' => ['sticky notice', 'saved'], 'addedEarlier' => ['licence'], 'action' => new PlainAction()]);
-    $check('refused for another reason, one added before the guard: only that one is gone', ['sticky notice', 'saved'], $r['left']);
-    $r = $run(ON, PRERENDER, ['waiting' => ['saved'], 'addedLater' => ['licence'], 'action' => new PlainAction()]);
-    $check('refused, one added after the guard: gone at the end of the request, the earlier one waits', ['saved'], $r['end']);
-    $r = $run(ON, PRERENDER, ['waiting' => ['saved'], 'addedEarlier' => ['a'], 'addedLater' => ['b', 'sticky late']]);
-    $check('refused, added before and after: both gone; a sticky one added late stays (core cannot remove one message) and blocks nothing',
-        ['sticky late', 'saved'], $r['end']);
-    $r = $run(ON, PRERENDER, ['addedLater' => ['licence']]);
-    $check('allowed, one added after the guard: it stays for the prepared page, as on a normal page load', [[], ['licence']], [$r['flags'], $r['end']]);
-    $r = $run(ON, PRERENDER, ['loggedIn' => false, 'addedEarlier' => ['licence']]);
-    $check('not signed in, one added before the guard: gone', [$refused('no-session'), []], [$r['response'], $r['end']]);
-    $r = $run(ON, [], ['waiting' => ['saved'], 'addedLater' => ['licence']]);
-    $check('a normal request: the messages are never asked for, nothing is taken back', [[], ['saved', 'licence']], [$r['messages'], $r['end']]);
-    $r = $run([SelfCheck::XML_ADMIN_ENABLED => true], PRERENDER, ['waiting' => ['saved'], 'addedLater' => ['licence']]);
-    $check('switch off: the messages are never asked for, nothing is taken back', [[], ['saved', 'licence']], [$r['messages'], $r['end']]);
+    public function testRefusedByTheRule(): void
+    {
+        $r = $this->guard(self::ON, self::PRERENDER, ['action' => self::plainAction()]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('not-get')],
+            [$r['flags'], $r['response']],
+            'no method interface: refused'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['action' => self::getAndPostAction()]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('not-get-only')],
+            [$r['flags'], $r['response']],
+            'GET and POST: refused'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['action' => null]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('not-get')],
+            [$r['flags'], $r['response']],
+            'no action object: refused'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['page' => false]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('no-page')],
+            [$r['flags'], $r['response']],
+            'no page layout: refused'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['messages' => 1]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('message')],
+            [$r['flags'], $r['response']],
+            'a pending message: refused'
+        );
+        self::assertFalse(
+            in_array(true, $r['messages'], true),
+            'a pending message: never read through the clearing call'
+        );
+        self::assertSame(
+            [['one-time'], ['one-time']],
+            [$r['left'], $r['end']],
+            'a pending message: it still waits'
+        );
+    }
 
-    // Any error while deciding is a refusal.
-    $r = $run(ON, PRERENDER, ['layoutThrows' => true]);
-    $check('layout throws: refused with reason error', [$noDispatch, $refused('error')], [$r['flags'], $r['response']]);
+    public function testStickyNoticesDoNotBlock(): void
+    {
+        // Sticky notices (core keeps them across every page render) do not block; one-time messages do.
+        $r = $this->guard(self::ON, self::PRERENDER, ['waiting' => ['sticky notice']]);
+        self::assertSame([[], []], [$r['flags'], $r['response']], 'only a sticky notice waits: the action runs');
+        self::assertSame(['sticky notice'], $r['end'], 'only a sticky notice waits: it still waits');
+        $r = $this->guard(self::ON, self::PRERENDER, ['waiting' => ['sticky a', 'sticky b']]);
+        self::assertSame([[], []], [$r['flags'], $r['response']], 'several sticky notices: the action runs');
+        $r = $this->guard(self::ON, self::PRERENDER, ['waiting' => ['sticky notice', 'saved']]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('message')],
+            [$r['flags'], $r['response']],
+            'a sticky notice and a one-time message: refused'
+        );
+        self::assertSame(
+            ['sticky notice', 'saved'],
+            $r['end'],
+            'a sticky notice and a one-time message: both still wait'
+        );
+    }
 
-    $r = $run(ON, PRERENDER, ['messagesThrow' => true]);
-    $check('messages cannot be read: refused with reason error, nothing escapes', [$noDispatch, $refused('error')], [$r['flags'], $r['response']]);
+    public function testARefusalTakesBackWhatThisRequestAdded(): void
+    {
+        // A refusal leaves no new message behind: what other observers added in this request is taken back.
+        $r = $this->guard(self::ON, self::PRERENDER, ['addedEarlier' => ['licence']]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('message')],
+            [$r['flags'], $r['response']],
+            'added before the guard: refused (it is a one-time message that waits)'
+        );
+        self::assertSame([], $r['left'], 'added before the guard: gone right after the refusal');
+        $r = $this->guard(self::ON, self::PRERENDER, [
+            'waiting' => ['sticky notice', 'saved'], 'addedEarlier' => ['licence'], 'action' => self::plainAction(),
+        ]);
+        self::assertSame(
+            ['sticky notice', 'saved'],
+            $r['left'],
+            'refused for another reason, one added before the guard: only that one is gone'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, [
+            'waiting' => ['saved'], 'addedLater' => ['licence'], 'action' => self::plainAction(),
+        ]);
+        self::assertSame(
+            ['saved'],
+            $r['end'],
+            'refused, one added after the guard: gone at the end of the request, the earlier one waits'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, [
+            'waiting' => ['saved'], 'addedEarlier' => ['a'], 'addedLater' => ['b', 'sticky late'],
+        ]);
+        self::assertSame(
+            ['sticky late', 'saved'],
+            $r['end'],
+            'refused, added before and after: both gone; a sticky one added late stays'
+            . ' (core cannot remove one message) and blocks nothing'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['addedLater' => ['licence']]);
+        self::assertSame(
+            [[], ['licence']],
+            [$r['flags'], $r['end']],
+            'allowed, one added after the guard: it stays for the prepared page, as on a normal page load'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['loggedIn' => false, 'addedEarlier' => ['licence']]);
+        self::assertSame(
+            [self::refused('no-session'), []],
+            [$r['response'], $r['end']],
+            'not signed in, one added before the guard: gone'
+        );
+        $r = $this->guard(self::ON, [], ['waiting' => ['saved'], 'addedLater' => ['licence']]);
+        self::assertSame(
+            [[], ['saved', 'licence']],
+            [$r['messages'], $r['end']],
+            'a normal request: the messages are never asked for, nothing is taken back'
+        );
+        $r = $this->guard(
+            [SelfCheck::XML_ADMIN_ENABLED => true],
+            self::PRERENDER,
+            ['waiting' => ['saved'], 'addedLater' => ['licence']]
+        );
+        self::assertSame(
+            [[], ['saved', 'licence']],
+            [$r['messages'], $r['end']],
+            'switch off: the messages are never asked for, nothing is taken back'
+        );
+    }
 
-    $check('the reason header name', 'X-Rustpack-Prerender', GuardPrerender::HEADER);
+    public function testAnErrorWhileDecidingIsARefusal(): void
+    {
+        // Any error while deciding is a refusal.
+        $r = $this->guard(self::ON, self::PRERENDER, ['layoutThrows' => true]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('error')],
+            [$r['flags'], $r['response']],
+            'layout throws: refused with reason error'
+        );
+        $r = $this->guard(self::ON, self::PRERENDER, ['messagesThrow' => true]);
+        self::assertSame(
+            [self::NO_DISPATCH, self::refused('error')],
+            [$r['flags'], $r['response']],
+            'messages cannot be read: refused with reason error, nothing escapes'
+        );
+    }
 
-    echo $checks - $failures . " of $checks checks passed\n";
-    exit($failures === 0 ? 0 : 1);
+    public function testReasonHeaderName(): void
+    {
+        self::assertSame('X-Rustpack-Prerender', GuardPrerender::HEADER, 'the reason header name');
+    }
 }

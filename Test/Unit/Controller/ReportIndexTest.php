@@ -1,293 +1,308 @@
 <?php
 declare(strict_types=1);
 
+namespace Storeframe\Rustpack\Test\Unit\Controller;
+
+use Magento\Backend\App\Action\Context;
+use Magento\Framework\App\CacheInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\Request\Http;
+use Magento\Framework\App\State;
+use Magento\Framework\App\View\Deployment\Version\StorageInterface;
+use Magento\Framework\Controller\Result\Json;
+use Magento\Framework\Controller\Result\JsonFactory;
+use Magento\Framework\Filesystem;
+use Magento\Framework\Filesystem\Directory\ReadInterface;
+use Magento\Framework\Lock\LockManagerInterface;
+use PHPUnit\Framework\TestCase;
+use Storeframe\Rustpack\Console\Command\Status;
+use Storeframe\Rustpack\Controller\Adminhtml\Report\Index;
+use Storeframe\Rustpack\Model\ErrorCounter;
+use Storeframe\Rustpack\Model\SelfCheck;
+
 /**
- * Standalone check of the admin report endpoint (Controller/Adminhtml/Report/Index.php) with
- * Model/ErrorCounter.php, and of the feature lines of `rustpack:status` (no PHPUnit, no Magento):
- *   php app/code/Storeframe/Rustpack/Test/Unit/Controller/ReportIndexTest.php
- * Exit code 0 when every case passes, 1 otherwise.
+ * The admin report endpoint (Controller/Adminhtml/Report/Index.php) with Model/ErrorCounter.php
+ * over a cache held in memory, and the feature lines of `rustpack:status`.
  */
+class ReportIndexTest extends TestCase
+{
+    private const CTX = 'adminhtml/Acme/backend/en_US';
 
-namespace Magento\Framework\App\Config {
-    interface ScopeConfigInterface
+    /** @var array<string, string> the cache, key => value */
+    private array $cache = [];
+
+    /** @var array<string, mixed> the manifest check of CTX */
+    private array $manifest;
+
+    /** @var array<string, mixed> one fallback event as fallback.js posts it */
+    private array $event;
+
+    protected function setUp(): void
     {
-        public function isSetFlag(string $path): bool;
-    }
-}
-
-namespace Magento\Framework\App {
-    interface CacheInterface
-    {
-    }
-
-    class State
-    {
-    }
-}
-
-namespace Magento\Framework\App\Filesystem {
-    class DirectoryList
-    {
-        public const STATIC_VIEW = 'static';
-    }
-}
-
-namespace Magento\Framework\App\View\Deployment\Version {
-    interface StorageInterface
-    {
-    }
-}
-
-namespace Magento\Framework\App\Action {
-    interface HttpPostActionInterface
-    {
-    }
-}
-
-namespace Magento\Framework {
-    class Filesystem
-    {
-        /** @param string[] $files */
-        public function __construct(public array $files = [])
-        {
-        }
-
-        public function getDirectoryRead(string $code): object
-        {
-            return new class($this->files) {
-                public function __construct(private readonly array $files)
-                {
-                }
-
-                public function isFile(string $path): bool
-                {
-                    return in_array($path, $this->files, true);
-                }
-            };
-        }
-    }
-}
-
-namespace Magento\Framework\Lock {
-    interface LockManagerInterface
-    {
-    }
-}
-
-namespace Magento\Framework\Controller\Result {
-    class Json
-    {
-        public array $data = [];
-        public int $code = 200;
-
-        public function setData(array $data): static
-        {
-            $this->data = $data;
-            return $this;
-        }
-
-        public function setHttpResponseCode(int $code): static
-        {
-            $this->code = $code;
-            return $this;
-        }
+        $this->cache = [];
+        $bundle = static fn(string $file, array $modules): array => [
+            'id' => 'rustpack/' . $file, 'file' => $file . '.js', 'modules' => $modules, 'paths' => [],
+        ];
+        $this->manifest = ['ok' => true, 'context' => self::CTX, 'version' => '1',
+            'core' => $bundle('core.aaaa', ['jquery', 'underscore']),
+            'handles' => ['page_one' => $bundle('page_one.bbbb', ['one/a', 'one/b'])],
+            'features' => [], 'index' => false, 'transforms' => []];
+        $this->event = ['ctx' => self::CTX, 'bundle' => 'rustpack/core.aaaa', 'trigger' => '404', 'ids' => ['jquery']];
     }
 
-    class JsonFactory
+    /**
+     * A self-check over the switches `$flags` (config path => value) whose only deployed context is CTX.
+     *
+     * @param array<string, mixed> $flags
+     * @return SelfCheck
+     */
+    private function selfCheck(array $flags): SelfCheck
     {
-        public function create(): Json
-        {
-            return new Json();
-        }
-    }
-}
+        $config = $this->createStub(ScopeConfigInterface::class);
+        $config->method('isSetFlag')->willReturnCallback(
+            static fn($path, $scopeType = 'default', $scopeCode = null): bool => !empty($flags[$path])
+        );
+        return new class (
+            $config,
+            $this->createStub(State::class),
+            $this->filesystem(),
+            $this->createStub(StorageInterface::class),
+            $this->cache(),
+            $this->manifest
+        ) extends SelfCheck {
+            /**
+             * @var array
+             */
+            private array $manifest;
 
-namespace Magento\Backend\App\Action {
-    class Context
-    {
-        public function __construct(public readonly object $request)
-        {
-        }
-    }
-}
-
-namespace Magento\Backend\App {
-    class Action
-    {
-        public function __construct(private readonly Action\Context $context)
-        {
-        }
-
-        public function getRequest(): object
-        {
-            return $this->context->request;
-        }
-    }
-}
-
-namespace Symfony\Component\Console\Command {
-    class Command
-    {
-    }
-}
-
-
-namespace {
-    use Magento\Backend\App\Action\Context;
-    use Magento\Framework\App\CacheInterface;
-    use Magento\Framework\App\Config\ScopeConfigInterface;
-    use Magento\Framework\App\State;
-    use Magento\Framework\App\View\Deployment\Version\StorageInterface;
-    use Magento\Framework\Controller\Result\JsonFactory;
-    use Magento\Framework\Filesystem;
-    use Magento\Framework\Lock\LockManagerInterface;
-    use Storeframe\Rustpack\Console\Command\Status;
-    use Storeframe\Rustpack\Controller\Adminhtml\Report\Index;
-    use Storeframe\Rustpack\Model\ErrorCounter;
-    use Storeframe\Rustpack\Model\SelfCheck;
-
-    $module = dirname(__DIR__, 3);
-    require_once $module . '/Model/SelfCheck.php';
-    require_once $module . '/Model/ErrorCounter.php';
-    require_once $module . '/Controller/Adminhtml/Report/Index.php';
-    require_once $module . '/Console/Command/Status.php';
-
-    $failures = 0;
-    $checks = 0;
-    $check = static function (string $name, mixed $expected, mixed $actual) use (&$failures, &$checks): void {
-        $checks++;
-        if ($expected !== $actual) {
-            $failures++;
-            fwrite(STDERR, sprintf("FAIL %s\n  expected %s\n  actual   %s\n", $name, var_export($expected, true), var_export($actual, true)));
-        }
-    };
-
-    class FakeCache implements CacheInterface
-    {
-        /** @var array<string, string> */
-        public array $data = [];
-
-        public function load(string $key): string|false
-        {
-            return $this->data[$key] ?? false;
-        }
-
-        public function save(string $value, string $key, array $tags = [], ?int $lifetime = null): bool
-        {
-            $this->data[$key] = $value;
-            return true;
-        }
-    }
-
-    class FakeRequest
-    {
-        public function __construct(private readonly array $post)
-        {
-        }
-
-        public function getPost(string $name): mixed
-        {
-            return $this->post[$name] ?? null;
-        }
-    }
-
-    const CTX = 'adminhtml/Acme/backend/en_US';
-    $bundle = static fn(string $file, array $modules): array => ['id' => 'rustpack/' . $file, 'file' => $file . '.js', 'modules' => $modules, 'paths' => []];
-    $manifest = ['ok' => true, 'context' => CTX, 'version' => '1',
-        'core' => $bundle('core.aaaa', ['jquery', 'underscore']),
-        'handles' => ['page_one' => $bundle('page_one.bbbb', ['one/a', 'one/b'])],
-        'features' => [], 'index' => false, 'transforms' => []];
-
-    /** The parts under test over shared fakes; $flags = config path => value. */
-    $make = static function (array $flags) use ($manifest): array {
-        $config = new class($flags) implements ScopeConfigInterface {
-            public function __construct(public array $flags)
-            {
-            }
-
-            public function isSetFlag(string $path): bool
-            {
-                return !empty($this->flags[$path]);
-            }
-        };
-        $cache = new FakeCache();
-        $filesystem = new Filesystem([CTX . '/rustpack/manifest.json']);
-        $selfCheck = new class($config, new State(), $filesystem, new class implements StorageInterface {
-        }, $cache, $manifest) extends SelfCheck {
-            public function __construct($config, $state, $filesystem, $storage, $cache, public array $manifest)
-            {
+            /**
+             * @param ScopeConfigInterface $config
+             * @param State $state
+             * @param Filesystem $filesystem
+             * @param StorageInterface $storage
+             * @param CacheInterface $cache
+             * @param array $manifest
+             */
+            public function __construct(
+                ScopeConfigInterface $config,
+                State $state,
+                Filesystem $filesystem,
+                StorageInterface $storage,
+                CacheInterface $cache,
+                array $manifest
+            ) {
                 parent::__construct($config, $state, $filesystem, $storage, $cache);
+                $this->manifest = $manifest;
             }
 
+            /**
+             * @inheritdoc
+             */
             public function context(string $context, bool $useCache = true): array
             {
-                return $context === CTX ? $this->manifest : ['ok' => false, 'reason' => 'no manifest for ' . $context];
+                return $context === 'adminhtml/Acme/backend/en_US'
+                    ? $this->manifest
+                    : ['ok' => false, 'reason' => 'no manifest for ' . $context];
             }
         };
-        $lock = new class implements LockManagerInterface {
-            public function lock(string $name, int $timeout): bool
-            {
-                return true;
-            }
-
-            public function unlock(string $name): bool
-            {
-                return true;
-            }
-        };
-        $counter = new ErrorCounter($cache, $selfCheck, $filesystem, $lock);
-        $post = static function (array $fields) use ($counter, $selfCheck) {
-            return (new Index(new Context(new FakeRequest($fields)), new JsonFactory(), $counter, $selfCheck))->execute();
-        };
-        return compact('cache', 'selfCheck', 'counter', 'post');
-    };
-    $event = ['ctx' => CTX, 'bundle' => 'rustpack/core.aaaa', 'trigger' => '404', 'ids' => ['jquery']];
-    $today = static fn(array $t): array => $t['counter']->day(gmdate('Ymd'));
-
-    // --- a fallback event is counted: fixed keys only, ids only from the reported bundle
-    $t = $make([SelfCheck::XML_ADMIN_ENABLED => true]);
-    $r = $t['post']($event);
-    $check('fallback event counted', [200, ['counted' => true]], [$r->code, $r->data]);
-    $check('fallback event: counter', ['events' => ['404 core' => 1], 'ids' => ['jquery' => 1]], $today($t));
-    $r = $t['post'](['bundle' => 'rustpack/page_one.bbbb', 'trigger' => 'a', 'ids' => ['one/a', 'jquery', '../../etc/passwd']] + $event);
-    $check('second event, a handle bundle: only its own ids are counted', [['counted' => true], ['events' => ['404 core' => 1, 'a page_one' => 1], 'ids' => ['jquery' => 1, 'one/a' => 1]]],
-        [$r->data, $today($t)]);
-    $check('the counter lives in one cache entry per day', ['storeframe_rustpack_report_' . gmdate('Ymd')], array_keys($t['cache']->data));
-
-    // --- refused: nothing is counted, nothing is written
-    foreach ([
-        'unknown trigger' => ['trigger' => 'x'] + $event,
-        'bundle not in the manifest' => ['bundle' => 'rustpack/other.zzzz'] + $event,
-        'context not deployed' => ['ctx' => 'adminhtml/Acme/other/en_US'] + $event,
-        'context not a context' => ['ctx' => '../../etc'] + $event,
-        'ids not a list' => ['ids' => 'jquery'] + $event,
-        'fields not text' => ['ctx' => [CTX], 'bundle' => ['x'], 'trigger' => ['404']] + $event,
-        'no fields' => [],
-    ] as $name => $fields) {
-        $t = $make([SelfCheck::XML_ADMIN_ENABLED => true]);
-        $r = $t['post']($fields);
-        $check("$name: not counted, nothing written", [200, ['counted' => false], []], [$r->code, $r->data, $t['cache']->data]);
     }
 
-    // --- the master switch off: the endpoint counts nothing
-    $t = $make([]);
-    $check('enabled 0: not counted, nothing written', [['counted' => false], []], [$t['post']($event)->data, $t['cache']->data]);
+    /**
+     * The cache over `$this->cache`.
+     *
+     * @return CacheInterface
+     */
+    private function cache(): CacheInterface
+    {
+        $cache = $this->createStub(CacheInterface::class);
+        $cache->method('load')->willReturnCallback(fn($identifier) => $this->cache[$identifier] ?? false);
+        $cache->method('save')->willReturnCallback(
+            function ($data, $identifier, $tags = [], $lifeTime = null): bool {
+                $this->cache[$identifier] = $data;
+                return true;
+            }
+        );
+        return $cache;
+    }
 
-    // --- status feature lines: "inactive (rustpack disabled)" only when the master switch is off
-    $featureLines = static function (array $t, array $c): array {
+    /**
+     * A filesystem whose static folder holds the manifest of CTX only.
+     *
+     * @return Filesystem
+     */
+    private function filesystem(): Filesystem
+    {
+        $static = $this->createStub(ReadInterface::class);
+        $static->method('isFile')->willReturnCallback(
+            static fn($path): bool => $path === self::CTX . '/rustpack/manifest.json'
+        );
+        $filesystem = $this->createStub(Filesystem::class);
+        $filesystem->method('getDirectoryRead')->willReturn($static);
+        return $filesystem;
+    }
+
+    /**
+     * The error counter over the same cache and filesystem as `$selfCheck`.
+     *
+     * @param SelfCheck $selfCheck
+     * @return ErrorCounter
+     */
+    private function counter(SelfCheck $selfCheck): ErrorCounter
+    {
+        $lock = $this->createStub(LockManagerInterface::class);
+        $lock->method('lock')->willReturn(true);
+        $lock->method('unlock')->willReturn(true);
+        return new ErrorCounter($this->cache(), $selfCheck, $this->filesystem(), $lock);
+    }
+
+    /**
+     * Posts `$fields` to the endpoint; returns what the JSON result was given: the response code
+     * (200 while none is set, as the response has it) and the data.
+     *
+     * @param SelfCheck $selfCheck
+     * @param array<string, mixed> $fields
+     * @return \stdClass
+     */
+    private function post(SelfCheck $selfCheck, array $fields): \stdClass
+    {
+        $request = $this->createStub(Http::class);
+        $request->method('getPost')->willReturnCallback(
+            static fn($name = null, $default = null) => $fields[$name] ?? null
+        );
+        $context = $this->createStub(Context::class);
+        $context->method('getRequest')->willReturn($request);
+        $sent = (object) ['code' => 200, 'data' => null];
+        $json = $this->createStub(Json::class);
+        $json->method('setData')->willReturnCallback(
+            static function ($data, $cycleCheck = false, $options = []) use ($sent, $json): Json {
+                $sent->data = $data;
+                return $json;
+            }
+        );
+        $json->method('setHttpResponseCode')->willReturnCallback(
+            static function ($httpCode) use ($sent, $json): Json {
+                $sent->code = $httpCode;
+                return $json;
+            }
+        );
+        $factory = $this->createStub(JsonFactory::class);
+        $factory->method('create')->willReturn($json);
+        (new Index($context, $factory, $this->counter($selfCheck), $selfCheck))->execute();
+        return $sent;
+    }
+
+    /**
+     * Today's counters.
+     *
+     * @param SelfCheck $selfCheck
+     * @return array
+     */
+    private function today(SelfCheck $selfCheck): array
+    {
+        return $this->counter($selfCheck)->day(gmdate('Ymd'));
+    }
+
+    /**
+     * The feature lines `rustpack:status` prints for the checked manifest `$c`.
+     *
+     * @param SelfCheck $selfCheck
+     * @param array<string, mixed> $c
+     * @return string[]
+     */
+    private static function featureLines(SelfCheck $selfCheck, array $c): array
+    {
         $class = new \ReflectionClass(Status::class);
         $status = $class->newInstanceWithoutConstructor();
-        $class->getProperty('selfCheck')->setValue($status, $t['selfCheck']);
-        return $class->getMethod('transformLines')->invoke($status, $c, $t['selfCheck']->switches());
-    };
-    $applied = ['ok' => true, 'transforms' => ['grid_data_once' => ['on' => true, 'applied' => true, 'bundles' => [], 'reason' => null]]];
-    $t = $make(['rustpack/admin/grid_data_once' => true]);
-    $check('feature line, enabled 0', ['grid_data_once: inactive (rustpack disabled)'], $featureLines($t, $applied));
-    $t = $make([SelfCheck::XML_ADMIN_ENABLED => true, 'rustpack/admin/grid_data_once' => true]);
-    $check('feature line, enabled 1', ['grid_data_once: active'], $featureLines($t, $applied));
-    // enabled, switched on and applied, yet not active (manifest not ok): never blamed on the master switch
-    $check('feature line, enabled 1 but manifest not ok', ['grid_data_once: not active: not applied'], $featureLines($t, ['ok' => false] + $applied));
+        $class->getProperty('selfCheck')->setValue($status, $selfCheck);
+        return $class->getMethod('transformLines')->invoke($status, $c, $selfCheck->switches());
+    }
 
-    echo $checks - $failures . " of $checks checks passed\n";
-    exit($failures === 0 ? 0 : 1);
+    public function testAFallbackEventIsCounted(): void
+    {
+        // fixed keys only, ids only from the reported bundle
+        $selfCheck = $this->selfCheck([SelfCheck::XML_ADMIN_ENABLED => true]);
+        $r = $this->post($selfCheck, $this->event);
+        self::assertSame([200, ['counted' => true]], [$r->code, $r->data], 'fallback event counted');
+        self::assertSame(
+            ['events' => ['404 core' => 1], 'ids' => ['jquery' => 1]],
+            $this->today($selfCheck),
+            'fallback event: counter'
+        );
+        $r = $this->post(
+            $selfCheck,
+            ['bundle' => 'rustpack/page_one.bbbb', 'trigger' => 'a', 'ids' => ['one/a', 'jquery', '../../etc/passwd']]
+            + $this->event
+        );
+        self::assertSame(
+            [
+                ['counted' => true],
+                ['events' => ['404 core' => 1, 'a page_one' => 1], 'ids' => ['jquery' => 1, 'one/a' => 1]],
+            ],
+            [$r->data, $this->today($selfCheck)],
+            'second event, a handle bundle: only its own ids are counted'
+        );
+        self::assertSame(
+            ['storeframe_rustpack_report_' . gmdate('Ymd')],
+            array_keys($this->cache),
+            'the counter lives in one cache entry per day'
+        );
+    }
+
+    public function testRefusedEventsCountAndWriteNothing(): void
+    {
+        $event = $this->event;
+        foreach ([
+            'unknown trigger' => ['trigger' => 'x'] + $event,
+            'bundle not in the manifest' => ['bundle' => 'rustpack/other.zzzz'] + $event,
+            'context not deployed' => ['ctx' => 'adminhtml/Acme/other/en_US'] + $event,
+            'context not a context' => ['ctx' => '../../etc'] + $event,
+            'ids not a list' => ['ids' => 'jquery'] + $event,
+            'fields not text' => ['ctx' => [self::CTX], 'bundle' => ['x'], 'trigger' => ['404']] + $event,
+            'no fields' => [],
+        ] as $name => $fields) {
+            $this->cache = [];
+            $r = $this->post($this->selfCheck([SelfCheck::XML_ADMIN_ENABLED => true]), $fields);
+            self::assertSame(
+                [200, ['counted' => false], []],
+                [$r->code, $r->data, $this->cache],
+                "$name: not counted, nothing written"
+            );
+        }
+    }
+
+    public function testTheMasterSwitchOffCountsNothing(): void
+    {
+        $r = $this->post($this->selfCheck([]), $this->event);
+        self::assertSame(
+            [['counted' => false], []],
+            [$r->data, $this->cache],
+            'enabled 0: not counted, nothing written'
+        );
+    }
+
+    public function testStatusFeatureLines(): void
+    {
+        // "inactive (rustpack disabled)" only when the master switch is off
+        $applied = ['ok' => true, 'transforms' => [
+            'grid_data_once' => ['on' => true, 'applied' => true, 'bundles' => [], 'reason' => null],
+        ]];
+        $selfCheck = $this->selfCheck(['rustpack/admin/grid_data_once' => true]);
+        self::assertSame(
+            ['grid_data_once: inactive (rustpack disabled)'],
+            self::featureLines($selfCheck, $applied),
+            'feature line, enabled 0'
+        );
+        $selfCheck = $this->selfCheck([SelfCheck::XML_ADMIN_ENABLED => true, 'rustpack/admin/grid_data_once' => true]);
+        self::assertSame(
+            ['grid_data_once: active'],
+            self::featureLines($selfCheck, $applied),
+            'feature line, enabled 1'
+        );
+        // enabled, switched on and applied, yet not active (manifest not ok): never blamed on the master switch
+        self::assertSame(
+            ['grid_data_once: not active: not applied'],
+            self::featureLines($selfCheck, ['ok' => false] + $applied),
+            'feature line, enabled 1 but manifest not ok'
+        );
+    }
 }

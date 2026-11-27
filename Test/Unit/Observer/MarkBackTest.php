@@ -1,268 +1,303 @@
 <?php
 declare(strict_types=1);
 
+namespace Storeframe\Rustpack\Test\Unit\Observer;
+
+use Magento\Backend\Block\Widget\Button as WidgetButton;
+use Magento\Framework\App\CacheInterface;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\State;
+use Magento\Framework\App\View\Deployment\Version\StorageInterface;
+use Magento\Framework\DataObject;
+use Magento\Framework\Event;
+use Magento\Framework\Event\Observer;
+use Magento\Framework\Filesystem;
+use Magento\Framework\View\Helper\SecureHtmlRenderer;
+use Magento\Ui\Component\Control\Button as UiButton;
+use PHPUnit\Framework\TestCase;
+use Storeframe\Rustpack\Model\SelfCheck;
+use Storeframe\Rustpack\Observer\MarkBack;
+
 /**
- * Standalone check of Observer/MarkBack.php (no PHPUnit, no Magento needed): with the switch
- * rustpack/admin/prerender, the address a Back button goes to is written behind the button as
- * inert JSON; any other button, any other click code, and the switch off give nothing.
- *   php app/code/Storeframe/Rustpack/Test/Unit/Observer/MarkBackTest.php
- * Exit code 0 when every case passes, 1 otherwise.
+ * Observer/MarkBack.php: with the switch rustpack/admin/prerender, the address a Back button goes to
+ * is written behind the button as inert JSON; any other button, any other click code, and the switch
+ * off give nothing. The buttons are the two real core button blocks with their own getOnClick() (only
+ * the constructor is replaced); a UI button's getUrl() is the address in its `path_url` data.
  */
+class MarkBackTest extends TestCase
+{
+    private const BUTTON_HTML = '<button id="back" class="back">Back</button><script>/* listener */</script>';
+    private const URL = 'https://shop.test/a/b/';
+    private const ON = [SelfCheck::XML_ADMIN_ENABLED => true, SelfCheck::XML_PRERENDER => true];
 
-namespace Magento\Framework\App\Config {
-    interface ScopeConfigInterface
-    {
-        public function isSetFlag(string $path): bool;
-    }
-}
+    /** @var string */
+    private string $href;
 
-namespace Magento\Framework\App {
-    interface CacheInterface
-    {
-    }
+    /** @var string */
+    private string $setLocation;
 
-    class State
+    protected function setUp(): void
     {
-    }
-}
-
-namespace Magento\Framework\ObjectManager {
-    interface ResetAfterRequestInterface
-    {
-    }
-}
-
-namespace Magento\Store\Model {
-    interface ScopeInterface
-    {
-        public const SCOPE_STORE = 'store';
-    }
-}
-
-namespace Magento\Framework\App\View\Deployment\Version {
-    interface StorageInterface
-    {
-    }
-}
-
-namespace Magento\Framework {
-    class Filesystem
-    {
+        $this->href = "location.href = '" . self::URL . "';";
+        $this->setLocation = "setLocation('" . self::URL . "')";
     }
 
-    class DataObject
+    /**
+     * A core widget button block with the given data.
+     *
+     * @param array<string, mixed> $data
+     * @return WidgetButton
+     */
+    private function widget(array $data): WidgetButton
     {
-        public function __construct(private array $data = [])
-        {
-        }
-
-        public function getData(string $key)
-        {
-            return $this->data[$key] ?? null;
-        }
-
-        public function hasData(string $key): bool
-        {
-            return isset($this->data[$key]);
-        }
-
-        public function setData(string $key, $value): void
-        {
-            $this->data[$key] = $value;
-        }
-    }
-}
-
-namespace Magento\Framework\Event {
-    class Observer
-    {
-        public function __construct(private readonly \Magento\Framework\DataObject $event)
-        {
-        }
-
-        public function getEvent(): \Magento\Framework\DataObject
-        {
-            return $this->event;
-        }
-    }
-
-    interface ObserverInterface
-    {
-    }
-}
-
-namespace Magento\Framework\View\Helper {
-    class SecureHtmlRenderer
-    {
-        public bool $throws = false;
-
-        public function renderTag(string $tag, array $attrs, ?string $content, bool $escape): string
-        {
-            if ($this->throws) {
-                throw new \RuntimeException('renderer not available');
+        return new class ($data) extends WidgetButton {
+            /**
+             * The core constructor wants a block context; only the data matters here.
+             *
+             * @param array<string, mixed> $data
+             */
+            public function __construct(array $data)
+            {
+                $this->_data = $data;
             }
-            $html = '<' . $tag;
-            foreach ($attrs as $k => $v) {
-                $html .= ' ' . $k . '="' . htmlspecialchars((string) $v) . '"';
+        };
+    }
+
+    /**
+     * A core UI control button block with the given data; getUrl() gives its `path_url` data.
+     *
+     * @param array<string, mixed> $data
+     * @return UiButton
+     */
+    private function ui(array $data): UiButton
+    {
+        return new class ($data) extends UiButton {
+            /**
+             * The core constructor wants a block context; only the data matters here.
+             *
+             * @param array<string, mixed> $data
+             */
+            public function __construct(array $data)
+            {
+                $this->_data = $data;
             }
-            return $html . '>' . ($escape ? htmlspecialchars((string) $content) : $content) . '</' . $tag . '>';
-        }
-    }
-}
 
-namespace Magento\Backend\Block\Widget {
-    /** As the core block: the click code is the data key `on_click`, else `onclick`. */
-    class Button extends \Magento\Framework\DataObject
-    {
-        public function getOnClick()
-        {
-            return $this->getData('on_click') ?: $this->getData('onclick');
-        }
-    }
-}
-
-namespace Magento\Ui\Component\Control {
-    /** As the core block, line for line: `on_click` when set, else one navigation to its `url`, else to getUrl(). */
-    class Button extends \Magento\Framework\DataObject
-    {
-        public function getOnClick()
-        {
-            if ($this->hasData('on_click')) {
-                return $this->getData('on_click');
-            } else {
-                $url = $this->hasData('url') ? $this->getData('url') : $this->getUrl();
-                if (!empty($url)) {
-                    return sprintf("location.href = '%s';", $url);
-                }
-
-                return null;
+            /**
+             * The core block builds this from its `path` data; here it is that address or nothing.
+             *
+             * @param string $route
+             * @param array $params
+             * @return string
+             */
+            public function getUrl($route = '', $params = [])
+            {
+                return (string) $this->getData('path_url');
             }
-        }
-
-        /** The core block builds this from its `path` data; here it is that address or nothing. */
-        public function getUrl()
-        {
-            return (string) $this->getData('path_url');
-        }
+        };
     }
-}
-
-namespace {
-    use Magento\Backend\Block\Widget\Button as WidgetButton;
-    use Magento\Framework\App\CacheInterface;
-    use Magento\Framework\App\Config\ScopeConfigInterface;
-    use Magento\Framework\App\State;
-    use Magento\Framework\App\View\Deployment\Version\StorageInterface;
-    use Magento\Framework\DataObject;
-    use Magento\Framework\Event\Observer;
-    use Magento\Framework\Filesystem;
-    use Magento\Framework\View\Helper\SecureHtmlRenderer;
-    use Magento\Ui\Component\Control\Button as UiButton;
-    use Storeframe\Rustpack\Model\SelfCheck;
-    use Storeframe\Rustpack\Observer\MarkBack;
-
-    require_once __DIR__ . '/../../../Model/SelfCheck.php';
-    require_once __DIR__ . '/../../../Observer/MarkBack.php';
-
-    $failures = 0;
-    $checks = 0;
-    $check = static function (string $name, mixed $expected, mixed $actual) use (&$failures, &$checks): void {
-        $checks++;
-        if ($expected !== $actual) {
-            $failures++;
-            fwrite(STDERR, sprintf("FAIL %s\n  expected %s\n  actual   %s\n", $name, var_export($expected, true), var_export($actual, true)));
-        }
-    };
-
-    /** A block of no button class; asking it for click code would be a fatal error. */
-    class OtherBlock extends DataObject
-    {
-    }
-
-    const BUTTON_HTML = '<button id="back" class="back">Back</button><script>/* listener */</script>';
-    const URL = 'https://shop.test/a/b/';
-    const ON = [SelfCheck::XML_ADMIN_ENABLED => true, SelfCheck::XML_PRERENDER => true];
 
     /**
      * Renders one block through the observer and returns what was written behind its markup.
      *
      * @param array<string, bool> $flags config path => on
+     * @param object $block
+     * @param bool $rendererThrows
+     * @return string
      */
-    $mark = static function (array $flags, object $block, bool $rendererThrows = false): string {
-        $config = new class($flags) implements ScopeConfigInterface {
-            public function __construct(private readonly array $flags)
-            {
+    private function mark(array $flags, object $block, bool $rendererThrows = false): string
+    {
+        $config = $this->createStub(ScopeConfigInterface::class);
+        $config->method('isSetFlag')->willReturnCallback(
+            static fn($path): bool => !empty($flags[$path])
+        );
+        $selfCheck = new SelfCheck(
+            $config,
+            $this->createStub(State::class),
+            $this->createStub(Filesystem::class),
+            $this->createStub(StorageInterface::class),
+            $this->createStub(CacheInterface::class)
+        );
+        $renderer = $this->createStub(SecureHtmlRenderer::class);
+        $renderer->method('renderTag')->willReturnCallback(
+            static function (string $tag, array $attrs, ?string $content, bool $escape) use ($rendererThrows): string {
+                if ($rendererThrows) {
+                    throw new \RuntimeException('renderer not available');
+                }
+                $html = '<' . $tag;
+                foreach ($attrs as $k => $v) {
+                    $html .= ' ' . $k . '="' . htmlspecialchars((string) $v) . '"';
+                }
+                return $html . '>' . ($escape ? htmlspecialchars((string) $content) : $content) . '</' . $tag . '>';
             }
-
-            public function isSetFlag(string $path): bool
-            {
-                return !empty($this->flags[$path]);
-            }
-        };
-        $selfCheck = new SelfCheck($config, new State(), new Filesystem(), new class implements StorageInterface {
-        }, new class implements CacheInterface {
-        });
-        $renderer = new SecureHtmlRenderer();
-        $renderer->throws = $rendererThrows;
-        $transport = new DataObject(['html' => BUTTON_HTML]);
-        (new MarkBack($selfCheck, $renderer))->execute(new Observer(new DataObject(['block' => $block, 'transport' => $transport])));
+        );
+        $transport = new DataObject(['html' => self::BUTTON_HTML]);
+        $observer = new Observer(['event' => new Event(['block' => $block, 'transport' => $transport])]);
+        (new MarkBack($selfCheck, $renderer))->execute($observer);
         $html = (string) $transport->getData('html');
-        return str_starts_with($html, BUTTON_HTML) ? substr($html, strlen(BUTTON_HTML)) : 'BUTTON CHANGED: ' . $html;
-    };
-    /** The address in a mark, or null when the output is not exactly one mark. */
-    $address = static function (string $added): ?string {
-        return preg_match('#^<script type="application/json" data-rustpack="back">([^<]*)</script>\z#', $added, $m) ? json_decode($m[1]) : null;
-    };
-    $href = "location.href = '" . URL . "';";
-    $setLocation = "setLocation('" . URL . "')";
-
-    // A Back button of each core class, with each of the two shapes of click code: one mark with the address.
-    $check('widget button, location.href', URL, $address($mark(ON, new WidgetButton(['class' => 'back', 'on_click' => $href]))));
-    $check('widget button, setLocation', URL, $address($mark(ON, new WidgetButton(['class' => 'back', 'onclick' => $setLocation]))));
-    $check('UI button, location.href from its url', URL, $address($mark(ON, new UiButton(['class' => 'back', 'url' => URL]))));
-    $check('UI button, neither on_click nor url: location.href from getUrl()', URL, $address($mark(ON, new UiButton(['class' => 'back', 'path_url' => URL]))));
-    $check('UI button, setLocation', URL, $address($mark(ON, new UiButton(['class' => 'back', 'on_click' => $setLocation]))));
-    $check('the mark as written', '<script type="application/json" data-rustpack="back">"https:\/\/shop.test\/a\/b\/"</script>',
-        $mark(ON, new UiButton(['class' => 'back', 'url' => URL])));
-    $check('back among other classes', URL, $address($mark(ON, new WidgetButton(['class' => 'action-secondary back scalable', 'on_click' => $href]))));
-    $check('window.location.href, spaces, no semicolon', URL, $address($mark(ON, new WidgetButton(['class' => 'back', 'on_click' => " window.location.href='" . URL . "' "]))));
-    $check('setLocation with spaces and a semicolon', URL, $address($mark(ON, new WidgetButton(['class' => 'back', 'on_click' => "setLocation( '" . URL . "' );"]))));
-    $check('an address with a query and an ampersand is kept, written safely', ['https://shop.test/a/?x=1&y=2', false],
-        [$address($added = $mark(ON, new WidgetButton(['class' => 'back', 'on_click' => "setLocation('https://shop.test/a/?x=1&y=2')"]))), str_contains($added, '&y')]);
-
-    // A class without the word `back`: nothing.
-    $check('class save', '', $mark(ON, new WidgetButton(['class' => 'save primary', 'on_click' => $href])));
-    $check('class backup (not the word back)', '', $mark(ON, new WidgetButton(['class' => 'backup', 'on_click' => $href])));
-    $check('class go-back (not the word back)', '', $mark(ON, new WidgetButton(['class' => 'go-back', 'on_click' => $href])));
-    $check('no class', '', $mark(ON, new UiButton(['url' => URL])));
-
-    // Click code that is anything else than one navigation to a quoted address: nothing.
-    $other = [
-        'two statements' => "location.href = '" . URL . "'; doSomething();",
-        'a statement before' => "save(); setLocation('" . URL . "')",
-        'a function call' => "deleteConfirm('Are you sure?', '" . URL . "')",
-        'a call as the address' => "setLocation(getBackUrl())",
-        'a quote inside' => "location.href = 'https://shop.test/a'b/';",
-        'a backslash inside' => "location.href = 'https://shop.test/a\\'b/';",
-        'a double-quoted address' => 'location.href = "' . URL . '";',
-        'a tag inside' => "location.href = 'https://shop.test/</script>';",
-        'a space inside' => "location.href = 'https://shop.test/a b/';",
-        'string concatenation' => "location.href = '" . URL . "' + id;",
-        'empty address' => "location.href = '';",
-        'no click code' => null,
-    ];
-    foreach ($other as $name => $code) {
-        $check('click code, ' . $name . ': nothing', '', $mark(ON, new WidgetButton(['class' => 'back', 'on_click' => $code])));
+        return str_starts_with($html, self::BUTTON_HTML)
+            ? substr($html, strlen(self::BUTTON_HTML))
+            : 'BUTTON CHANGED: ' . $html;
     }
 
-    // Switch off, rustpack disabled, another block class: nothing.
-    $check('switch off', '', $mark([SelfCheck::XML_ADMIN_ENABLED => true], new WidgetButton(['class' => 'back', 'on_click' => $href])));
-    $check('switch on, rustpack disabled', '', $mark([SelfCheck::XML_PRERENDER => true], new UiButton(['class' => 'back', 'url' => URL])));
-    $check('another block class', '', $mark(ON, new OtherBlock(['class' => 'back', 'on_click' => $href])));
+    /**
+     * The address in a mark, or null when the output is not exactly one mark.
+     *
+     * @param string $added
+     * @return string|null
+     */
+    private static function address(string $added): ?string
+    {
+        return preg_match('#^<script type="application/json" data-rustpack="back">([^<]*)</script>\z#', $added, $m)
+            ? json_decode($m[1])
+            : null;
+    }
 
-    // An error while writing the mark leaves the button as it was.
-    $check('renderer throws: nothing', '', $mark(ON, new WidgetButton(['class' => 'back', 'on_click' => $href]), true));
+    public function testBackButtonOfEachCoreClassGetsOneMark(): void
+    {
+        // A Back button of each core class, with each of the two shapes of click code: one mark with the address.
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(self::ON, $this->widget(['class' => 'back', 'on_click' => $this->href]))),
+            'widget button, location.href'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(self::ON, $this->widget(['class' => 'back', 'onclick' => $this->setLocation]))),
+            'widget button, setLocation'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(self::ON, $this->ui(['class' => 'back', 'url' => self::URL]))),
+            'UI button, location.href from its url'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(self::ON, $this->ui(['class' => 'back', 'path_url' => self::URL]))),
+            'UI button, neither on_click nor url: location.href from getUrl()'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(self::ON, $this->ui(['class' => 'back', 'on_click' => $this->setLocation]))),
+            'UI button, setLocation'
+        );
+        self::assertSame(
+            '<script type="application/json" data-rustpack="back">"https:\/\/shop.test\/a\/b\/"</script>',
+            $this->mark(self::ON, $this->ui(['class' => 'back', 'url' => self::URL])),
+            'the mark as written'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(
+                self::ON,
+                $this->widget(['class' => 'action-secondary back scalable', 'on_click' => $this->href])
+            )),
+            'back among other classes'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(
+                self::ON,
+                $this->widget(['class' => 'back', 'on_click' => " window.location.href='" . self::URL . "' "])
+            )),
+            'window.location.href, spaces, no semicolon'
+        );
+        self::assertSame(
+            self::URL,
+            self::address($this->mark(
+                self::ON,
+                $this->widget(['class' => 'back', 'on_click' => "setLocation( '" . self::URL . "' );"])
+            )),
+            'setLocation with spaces and a semicolon'
+        );
+        $added = $this->mark(
+            self::ON,
+            $this->widget(['class' => 'back', 'on_click' => "setLocation('https://shop.test/a/?x=1&y=2')"])
+        );
+        self::assertSame(
+            ['https://shop.test/a/?x=1&y=2', false],
+            [self::address($added), str_contains($added, '&y')],
+            'an address with a query and an ampersand is kept, written safely'
+        );
+    }
 
-    echo $checks - $failures . " of $checks checks passed\n";
-    exit($failures === 0 ? 0 : 1);
+    public function testClassWithoutTheWordBackGetsNothing(): void
+    {
+        // A class without the word `back`: nothing.
+        self::assertSame(
+            '',
+            $this->mark(self::ON, $this->widget(['class' => 'save primary', 'on_click' => $this->href])),
+            'class save'
+        );
+        self::assertSame(
+            '',
+            $this->mark(self::ON, $this->widget(['class' => 'backup', 'on_click' => $this->href])),
+            'class backup (not the word back)'
+        );
+        self::assertSame(
+            '',
+            $this->mark(self::ON, $this->widget(['class' => 'go-back', 'on_click' => $this->href])),
+            'class go-back (not the word back)'
+        );
+        self::assertSame('', $this->mark(self::ON, $this->ui(['url' => self::URL])), 'no class');
+    }
+
+    public function testOtherClickCodeGetsNothing(): void
+    {
+        // Click code that is anything else than one navigation to a quoted address: nothing.
+        $other = [
+            'two statements' => "location.href = '" . self::URL . "'; doSomething();",
+            'a statement before' => "save(); setLocation('" . self::URL . "')",
+            'a function call' => "deleteConfirm('Are you sure?', '" . self::URL . "')",
+            'a call as the address' => "setLocation(getBackUrl())",
+            'a quote inside' => "location.href = 'https://shop.test/a'b/';",
+            'a backslash inside' => "location.href = 'https://shop.test/a\\'b/';",
+            'a double-quoted address' => 'location.href = "' . self::URL . '";',
+            'a tag inside' => "location.href = 'https://shop.test/</script>';",
+            'a space inside' => "location.href = 'https://shop.test/a b/';",
+            'string concatenation' => "location.href = '" . self::URL . "' + id;",
+            'empty address' => "location.href = '';",
+            'no click code' => null,
+        ];
+        foreach ($other as $name => $code) {
+            self::assertSame(
+                '',
+                $this->mark(self::ON, $this->widget(['class' => 'back', 'on_click' => $code])),
+                'click code, ' . $name . ': nothing'
+            );
+        }
+    }
+
+    public function testSwitchOffDisabledOrAnotherBlockGetsNothing(): void
+    {
+        // Switch off, rustpack disabled, another block class: nothing.
+        self::assertSame(
+            '',
+            $this->mark(
+                [SelfCheck::XML_ADMIN_ENABLED => true],
+                $this->widget(['class' => 'back', 'on_click' => $this->href])
+            ),
+            'switch off'
+        );
+        self::assertSame(
+            '',
+            $this->mark([SelfCheck::XML_PRERENDER => true], $this->ui(['class' => 'back', 'url' => self::URL])),
+            'switch on, rustpack disabled'
+        );
+        // a block of no button class; asking it for click code would be a fatal error
+        self::assertSame(
+            '',
+            $this->mark(self::ON, new DataObject(['class' => 'back', 'on_click' => $this->href])),
+            'another block class'
+        );
+    }
+
+    public function testRendererErrorLeavesTheButtonAsItWas(): void
+    {
+        // An error while writing the mark leaves the button as it was.
+        self::assertSame(
+            '',
+            $this->mark(self::ON, $this->widget(['class' => 'back', 'on_click' => $this->href]), true),
+            'renderer throws: nothing'
+        );
+    }
 }
