@@ -24,6 +24,7 @@ use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Storeframe\Rustpack\Console\Command\Build;
 use Storeframe\Rustpack\Console\Command\Status;
 use Storeframe\Rustpack\Model\Binary;
 use Storeframe\Rustpack\Model\ErrorCounter;
@@ -199,7 +200,8 @@ class BuildBundlesAreasTest extends TestCase
      * A deployed release in a temporary folder: one admin theme, a storefront theme, a storefront
      * theme without RequireJS, and a storefront theme with no RequireJS config file at all.
      *
-     * @param array<string, mixed> $config config path (or `path|store id`) => value; 'throw' makes every read fail
+     * @param array<string, mixed> $config config path (or `path|store id`) => value; 'throw' makes every read fail;
+     *     'mode' the application mode (default production)
      * @return array<string, mixed> root, binary, saved (context => saved hashes), log, plugin, selfCheck,
      *     cache, inUse
      */
@@ -251,7 +253,7 @@ class BuildBundlesAreasTest extends TestCase
             }
         );
         $state = $this->createStub(State::class);
-        $state->method('getMode')->willReturn(State::MODE_PRODUCTION);
+        $state->method('getMode')->willReturn($config['mode'] ?? State::MODE_PRODUCTION);
         $version = $this->createStub(StorageInterface::class);
         $version->method('load')->willReturn('7');
         $filesystem = self::filesystem($root);
@@ -1121,6 +1123,86 @@ class BuildBundlesAreasTest extends TestCase
             [],
             self::logged($r, static fn(string $l): bool => str_contains($l, 'frontend: already built')),
             'own command, no storefront static content: not called already built'
+        );
+    }
+
+    /**
+     * Runs `rustpack:status` over a release: its exit code and its result line.
+     *
+     * @param array<string, mixed> $r a release
+     * @return array{0: int, 1: string}
+     */
+    private function statusRun(array $r): array
+    {
+        $said = [];
+        $output = $this->createStub(OutputInterface::class);
+        $output->method('writeln')->willReturnCallback(
+            static function ($messages) use (&$said): void {
+                foreach ((array) $messages as $message) {
+                    $said[] = $message;
+                }
+            }
+        );
+        $execute = new \ReflectionMethod(Status::class, 'execute');
+        $execute->setAccessible(true);
+        $code = $execute->invoke(
+            $this->statusCommand($r, new StepBack($r['cache'], $r['selfCheck'], $this->lock())),
+            $this->createStub(InputInterface::class),
+            $output
+        );
+        $result = array_values(array_filter($said, static fn(string $l): bool => str_starts_with($l, 'result:')));
+        return [$code, (string) strtok($result[0] ?? '', '(')];
+    }
+
+    public function testStatusExitCodes(): void
+    {
+        // 1 only when the admin result is NOT READY, also in developer mode or with JS bundling on
+        $cases = [
+            'ready, switched on' => self::ON + [SelfCheck::XML_ADMIN_ENABLED => 1],
+            'ready, switched off' => self::ON,
+            'JS bundling on' => self::ON + [SelfCheck::XML_ADMIN_ENABLED => 1, 'dev/js/enable_js_bundling' => 1],
+            'developer mode' => self::ON + [SelfCheck::XML_ADMIN_ENABLED => 1, 'mode' => State::MODE_DEVELOPER],
+            'nothing built' => self::ON + [SelfCheck::XML_ADMIN_ENABLED => 1],
+        ];
+        $seen = [];
+        foreach ($cases as $name => $config) {
+            $r = $this->release($config);
+            if ($name !== 'nothing built') {
+                $this->deploy($r, ['area' => ['adminhtml']]);
+            }
+            $seen[$name] = $this->statusRun($r);
+        }
+        self::assertSame(
+            [
+                'ready, switched on' => [0, 'result: READY, switched ON '],
+                'ready, switched off' => [0, 'result: READY, switched OFF '],
+                'JS bundling on' => [1, 'result: NOT READY '],
+                'developer mode' => [1, 'result: NOT READY '],
+                'nothing built' => [1, 'result: NOT READY '],
+            ],
+            $seen,
+            'new: rustpack:status exits 1 when NOT READY, 0 otherwise'
+        );
+    }
+
+    public function testOwnCommandAlwaysSucceeds(): void
+    {
+        // rustpack:build never fails a deploy: a failing theme still gives success
+        $codes = [];
+        foreach (['builds' => [], 'a theme fails' => ['Acme/store']] as $name => $failing) {
+            $r = $this->release(self::ON);
+            $r['binary']->failing = $failing;
+            $input = $this->createStub(InputInterface::class);
+            $input->method('getOption')->willReturn('2');
+            $execute = new \ReflectionMethod(Build::class, 'execute');
+            $execute->setAccessible(true);
+            $output = $this->createStub(OutputInterface::class);
+            $codes[$name] = $execute->invoke(new Build($r['plugin']), $input, $output);
+        }
+        self::assertSame(
+            ['builds' => 0, 'a theme fails' => 0],
+            $codes,
+            'new: rustpack:build exits 0, also when a build fails'
         );
     }
 }

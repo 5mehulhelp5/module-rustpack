@@ -22,6 +22,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  * page types that stepped back since the deploy.
  * A theme or language the deploy left out because no page is served on it (Model/InUse) is listed
  * as "not in use, not built".
+ * Exit code 1 when the admin result is NOT READY (binary or settings problem, for example developer
+ * mode or JS bundling on, or no admin theme/locale ready), 0 otherwise, also while switched off.
  */
 class Status extends Command
 {
@@ -110,7 +112,7 @@ class Status extends Command
         foreach ($this->storefrontLines() as $line) {
             $output->writeln($line);
         }
-        return 0;
+        return $usable ? Command::SUCCESS : Command::FAILURE;
     }
 
     /**

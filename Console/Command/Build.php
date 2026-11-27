@@ -15,7 +15,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  * deployed. Run it after the static content is in place and before the release goes live.
  * A theme and language that already has this deploy's bundles is left alone, so running it after
  * Magento's own static content deploy costs one start of Magento and builds nothing. Always exits
- * 0: a failed build leaves pages loading the normal way.
+ * with success, and so never fails a deploy: a failed build leaves pages loading the normal way.
  */
 class Build extends Command
 {
@@ -37,6 +37,6 @@ class Build extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $this->buildBundles->build([self::JOBS => (int) $input->getOption(self::JOBS)], true);
-        return 0;
+        return Command::SUCCESS;
     }
 }
