@@ -58,6 +58,7 @@ class BuildBundlesAreasTest extends TestCase
             }
         }
         $this->roots = [];
+        putenv('RUSTPACK_SWITCHES');
     }
 
     /**
@@ -103,7 +104,7 @@ class BuildBundlesAreasTest extends TestCase
             public array $failing = [];
             /** @var int */
             public int $problemAsked = 0;
-            /** @var array[] per build: any argument after the previous release (a deploy hands none) */
+            /** @var array[] per build: every argument after the previous release (a deploy hands the switches) */
             public array $more = [];
 
             /**
@@ -497,7 +498,12 @@ class BuildBundlesAreasTest extends TestCase
             glob($r['root'] . '/pub/static/frontend/*/*/*/rustpack'),
             'off: no storefront folder got a rustpack folder'
         );
-        self::assertSame([[]], $r['binary']->more, 'off: the binary is handed nothing after the previous release');
+        // the switches travel as an argument of the build (the binary gets them as its own environment)
+        self::assertSame(
+            [['template_guard=0,grid_data_once=0,grid_rows_early=0,pagebuilder_on_open=0']],
+            $r['binary']->more,
+            'off: the binary is handed the switches and nothing else after the previous release'
+        );
         self::assertSame(
             ['adminhtml/Acme/backend/en_US' => 2],
             (array) $r['saved'],
@@ -1203,6 +1209,19 @@ class BuildBundlesAreasTest extends TestCase
             ['builds' => 0, 'a theme fails' => 0],
             $codes,
             'new: rustpack:build exits 0, also when a build fails'
+        );
+    }
+
+    public function testTheProcessEnvironmentIsLeftAlone(): void
+    {
+        // the switches go to the binary only: a value this process holds stays, before and after the build
+        putenv('RUSTPACK_SWITCHES=outer');
+        $r = $this->release(self::ON + ['rustpack/admin/template_guard' => 1]);
+        $this->deploy($r);
+        self::assertSame(
+            ['outer', 'template_guard=1,grid_data_once=0,grid_rows_early=0,pagebuilder_on_open=0'],
+            [getenv('RUSTPACK_SWITCHES'), $r['binary']->more[0][0] ?? null],
+            'new: a deploy leaves the process environment alone and hands the switches to the build'
         );
     }
 }

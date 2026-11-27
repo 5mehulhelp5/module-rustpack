@@ -25,7 +25,8 @@ use Symfony\Component\Console\Output\ConsoleOutput;
  * `rustpack:status` say "not in use, not built", and their pages load the normal way. When what is
  * in use is not known, or `rustpack/build/unused` is on, everything deployed is built.
  * The behaviour feature switches are read here, from the shop's merged configuration, and handed
- * to the binary as RUSTPACK_SWITCHES (the binary reads no database).
+ * to the binary as RUSTPACK_SWITCHES in its own environment (the binary reads no database); the
+ * environment of this process is not changed.
  * Storefront themes are built the same way, after the admin ones, only while the switch
  * `rustpack/storefront/build` is on (default on). A theme whose pages do not load RequireJS gets
  * no bundles: the binary says so and leaves a marker instead of a manifest.
@@ -34,7 +35,6 @@ class BuildBundles
 {
     private const ADMIN = 'adminhtml';
     private const STOREFRONT = 'frontend';
-    private const SWITCHES_ENV = 'RUSTPACK_SWITCHES';
 
     public function __construct(
         private readonly Binary $binary,
@@ -53,6 +53,9 @@ class BuildBundles
 
     /** Leave alone every theme and language that already has this deploy's bundles or marker. */
     private bool $onlyMissing = false;
+
+    /** The behaviour feature switches of this build, as handed to the binary (`name=1,name=0`). */
+    private ?string $switches = null;
 
     /**
      * @param mixed $result
@@ -81,7 +84,7 @@ class BuildBundles
             $this->say('rustpack: failed, no bundles: ' . $e->getMessage(), true);
         } finally {
             $this->onlyMissing = false;
-            putenv(self::SWITCHES_ENV);
+            $this->switches = null;
         }
     }
 
@@ -127,7 +130,7 @@ class BuildBundles
         $languages = array_values(array_filter($languages, static fn($l) => is_string($l) && $l !== '' && $l !== 'all'));
         $threads = max(1, min(4, (int) ($options[Options::JOBS_AMOUNT] ?? 2)));
         $previous = $this->previousStatic($root);
-        $this->handSwitches();
+        $this->switches = $this->readSwitches();
         foreach ($areas as $area) {
             $this->buildArea($area, $static->getAbsolutePath($area), $root, $languages, $threads, $previous, $options);
         }
@@ -330,7 +333,7 @@ class BuildBundles
      */
     private function buildTheme(string $area, string $root, string $theme, array $locales, int $threads, ?string $previous): void
     {
-        $r = $this->binary->build($root, $area, $theme, $locales, $threads, $previous);
+        $r = $this->binary->build($root, $area, $theme, $locales, $threads, $previous, $this->switches);
         if ($r['exit'] !== 0) {
             $this->removeOutput($area, $theme, $locales);
             $this->say(sprintf(
@@ -369,10 +372,10 @@ class BuildBundles
     }
 
     /**
-     * Puts the behaviour feature switches into the environment the binary inherits. When the
+     * The behaviour feature switches for the binary's environment, `name=1,name=0`. When the
      * configuration cannot be read every feature is off for this build.
      */
-    private function handSwitches(): void
+    private function readSwitches(): string
     {
         try {
             $on = $this->selfCheck->switches();
@@ -384,8 +387,8 @@ class BuildBundles
         foreach ($on as $name => $value) {
             $items[] = $name . '=' . ($value ? '1' : '0');
         }
-        putenv(self::SWITCHES_ENV . '=' . implode(',', $items));
         $this->say('rustpack: switches ' . implode(', ', $items));
+        return implode(',', $items);
     }
 
     /**

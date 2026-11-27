@@ -18,6 +18,9 @@ class Binary
     /** Manifest format this module reads. */
     public const MANIFEST_FORMAT = 1;
 
+    /** The environment variable that hands the behaviour feature switches to `rustpack build`. */
+    public const SWITCHES_ENV = 'RUSTPACK_SWITCHES';
+
     private const BUILD_TIMEOUT = 900;
 
     private readonly string $machine;
@@ -93,11 +96,13 @@ class Binary
     /**
      * Runs `rustpack build` (no shell). Returns exit code, stdout, stderr and seconds.
      * $previous: the previous release's pub/static, whose bundle files the build carries forward.
+     * $switches: the behaviour feature switches (`name=1,name=0`), handed to the binary as
+     * RUSTPACK_SWITCHES on top of this process's environment; null hands the environment as it is.
      *
      * @param string[] $locales
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
-    public function build(string $root, string $area, string $theme, array $locales, int $threads, ?string $previous = null): array
+    public function build(string $root, string $area, string $theme, array $locales, int $threads, ?string $previous = null, ?string $switches = null): array
     {
         $args = ['build', '--root', $root, '--area', $area, '--theme', $theme, '--threads', (string) max(1, $threads)];
         if ($previous !== null) {
@@ -108,18 +113,25 @@ class Binary
             $args[] = '--locale';
             $args[] = $locale;
         }
-        return $this->run($args, self::BUILD_TIMEOUT);
+        return $this->run($args, self::BUILD_TIMEOUT, $switches);
     }
 
     /**
-     * @param string[] $args
+     * @param list<string> $args
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
-    private function run(array $args, int $timeout): array
+    private function run(array $args, int $timeout, ?string $switches = null): array
     {
         $start = microtime(true);
         $spec = [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $proc = proc_open(array_merge([$this->path()], $args), $spec, $pipes);
+        $env = null;
+        if ($switches !== null) {
+            // the whole environment of this process, with the switches set (an inherited value is replaced)
+            $env = getenv();
+            $env[self::SWITCHES_ENV] = $switches;
+        }
+        // phpcs:ignore Magento2.Security.InsecureFunction -- the module's own pinned binary, argument list, no shell
+        $proc = proc_open([$this->path(), ...$args], $spec, $pipes, null, $env);
         if (!is_resource($proc)) {
             return ['exit' => -1, 'stdout' => '', 'stderr' => 'proc_open failed', 'seconds' => 0.0];
         }
@@ -132,6 +144,7 @@ class Binary
             $read = [$pipes[1], $pipes[2]];
             $w = null;
             $e = null;
+            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
             if (@stream_select($read, $w, $e, 1) !== false) {
                 foreach ($read as $p) {
                     $chunk = (string) fread($p, 65536);
@@ -142,6 +155,7 @@ class Binary
                     }
                 }
             }
+            // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
             $status = proc_get_status($proc);
             if (!$status['running']) {
                 $exit = (int) $status['exitcode'];
@@ -150,6 +164,7 @@ class Binary
                 break;
             }
             if (microtime(true) - $start > $timeout) {
+                // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process above after its time limit
                 proc_terminate($proc, 9);
                 $err .= "\nkilled after {$timeout}s";
                 break;
@@ -157,6 +172,7 @@ class Binary
         }
         fclose($pipes[1]);
         fclose($pipes[2]);
+        // phpcs:ignore Magento2.Security.InsecureFunction -- releases the process started above
         proc_close($proc);
         return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start];
     }

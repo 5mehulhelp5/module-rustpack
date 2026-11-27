@@ -24,6 +24,8 @@ class BinaryArchTest extends TestCase
 
     protected function tearDown(): void
     {
+        putenv('RUSTPACK_SWITCHES');
+        putenv('RUSTPACK_TEST_PARENT');
         foreach (glob($this->moduleDir . '/bin/*') ?: [] as $file) {
             unlink($file);
         }
@@ -156,6 +158,32 @@ class BinaryArchTest extends TestCase
             '1',
             $args($binary->build('/r', 'adminhtml', 'Acme/backend', [], 0))[8],
             'build, threads below 1 become 1'
+        );
+    }
+
+    public function testSwitchesReachTheBinaryAsItsOwnEnvironment(): void
+    {
+        // a stand-in that prints the switches and one other variable of its environment
+        $file = $this->moduleDir . '/bin/rustpack-x86_64';
+        file_put_contents($file, "#!/bin/sh\nprintf '%s|%s' \"\$RUSTPACK_SWITCHES\" \"\$RUSTPACK_TEST_PARENT\"\n");
+        chmod($file, 0755);
+        // the parent process already holds another value of the switches
+        putenv('RUSTPACK_SWITCHES=parent');
+        putenv('RUSTPACK_TEST_PARENT=kept');
+        $binary = $this->make('x86_64');
+
+        $switches = 'template_guard=1,grid_data_once=0';
+        $handed = $binary->build('/r', 'adminhtml', 'Acme/backend', ['en_US'], 2, null, $switches);
+        $without = $binary->build('/r', 'adminhtml', 'Acme/backend', ['en_US'], 2);
+        self::assertSame(
+            [
+                'template_guard=1,grid_data_once=0|kept',
+                'parent|kept',
+                'parent|kept',
+                'parent',
+            ],
+            [$handed['stdout'], $without['stdout'], $binary->version(), getenv('RUSTPACK_SWITCHES')],
+            'new: the switches replace an inherited value in the binary\'s environment only, the rest is inherited'
         );
     }
 }
