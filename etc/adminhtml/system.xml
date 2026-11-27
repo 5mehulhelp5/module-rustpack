@@ -1,76 +1,127 @@
 <?xml version="1.0"?>
-<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
     <system>
         <section id="system">
-            <group id="rustpack" translate="label" type="text" sortOrder="990" showInDefault="1" showInWebsite="0" showInStore="0">
+            <group id="rustpack" translate="label" type="text" sortOrder="990"
+                   showInDefault="1" showInWebsite="0" showInStore="0">
                 <label>Rustpack</label>
-                <field id="admin_enabled" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="admin_enabled" translate="label comment" type="select" sortOrder="10"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Use Rustpack bundles in the admin</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/enabled</config_path>
-                    <comment>Loads the admin JavaScript of each page as per-page bundles built during static content deploy. Takes effect on the next page load; pages load the normal way whenever the bundles are missing or stale. Switched off, it also stops every behaviour feature below, whatever their own switches say. Default: on. Check with bin/magento rustpack:status.</comment>
+                    <comment>
+                        Admin pages load their JavaScript as per-page bundles built at static content deploy; any
+                        problem means normal loading. Off, it also stops every feature below. Check with bin/magento
+                        rustpack:status.
+                    </comment>
                 </field>
-                <field id="template_guard" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="template_guard" translate="label comment" type="select" sortOrder="20"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Faster template check in the admin bundles</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/template_guard</config_path>
-                    <comment>Admin pages skip a JSON parse that Magento runs on every UI template string and that almost always fails; results stay identical. Acts through the bundles (the switch above). Takes effect after the next static content deploy; switched off without a deploy, pages stop using the bundle with the changed code until the next deploy. Default: on. Check with bin/magento rustpack:status.</comment>
+                    <comment>
+                        Admin pages skip a JSON parse of every UI template that almost always fails; results stay
+                        identical. Acts through the bundles; a change takes effect after the next static content deploy.
+                    </comment>
                 </field>
-                <field id="grid_data_once" translate="label comment" type="select" sortOrder="30" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="grid_data_once" translate="label comment" type="select" sortOrder="30"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Build admin grid data once</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/grid_data_once</config_path>
-                    <comment>Admin grids whose rows the browser requests again anyway (the standard grid data source) no longer build those rows into the page as well; rows, filters, sorting and paging are unchanged. Acts only while rustpack is enabled (the switch above), whether or not a page gets the bundles. Takes effect after the next static content deploy (the deploy proves the grid code is the standard one); switching it off takes effect on the next page load. Default: on.</comment>
+                    <comment>
+                        Standard admin grids no longer build into the page the rows the browser requests anyway.
+                        Switching it on takes the next static content deploy; switching it off acts on the next page
+                        load.
+                    </comment>
                 </field>
-                <field id="grid_rows_early" translate="label comment" type="select" sortOrder="35" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="grid_rows_early" translate="label comment" type="select" sortOrder="35"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Admin grids ask for their rows earlier</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/grid_rows_early</config_path>
-                    <comment>Admin grids with the standard grid data source send their rows request as soon as every part of the grid exists and its filters, saved view, paging and sorting are known, instead of after the toolbar and columns are drawn. The normal first load takes that request over, so nothing is fetched twice; if anything changed meanwhile the early request is dropped and the grid loads the normal way. Acts through the bundles. Takes effect after the next static content deploy; switched off without a deploy, pages stop using the bundle with the changed code until the next deploy. Default: on.</comment>
+                    <comment>
+                        Standard admin grids request their rows as soon as filters, paging and sorting are known, never
+                        twice. Acts through the bundles; a change takes effect after the next static content deploy.
+                    </comment>
                 </field>
-                <field id="pagebuilder_on_open" translate="label comment" type="select" sortOrder="40" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="pagebuilder_on_open" translate="label comment" type="select" sortOrder="40"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Page Builder starts when its field is seen</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/pagebuilder_on_open</config_path>
-                    <comment>Where this shop uses Page Builder with the stage shown at load, the stage and its editors are created when the field comes within one screen of the visible part of the page (by scrolling, or by opening its section) or when "Edit with Page Builder" is pressed, instead of at page load; until then the field shows that button. A field that is on screen at load is built right away. Nothing is created at save: a field that was never seen is saved as stored. Page Builder settings are not changed. Acts through the bundles. Takes effect after the next static content deploy; switched off without a deploy, pages stop using the bundles with the changed code until the next deploy. Default: on.</comment>
+                    <comment>
+                        A Page Builder stage shown at load is created when its field comes into view or "Edit with Page
+                        Builder" is pressed. Acts through the bundles; a change takes effect after the next static
+                        content deploy.
+                    </comment>
                 </field>
-                <field id="paint_first" translate="label comment" type="select" sortOrder="60" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="paint_first" translate="label comment" type="select" sortOrder="60"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Show the page before running the bundles</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/paint_first</config_path>
-                    <comment>Loading order, the same on every admin page: the browser fetches the page's own styles and scripts first and the bundles right after them, and a bundle runs only after the page's content was first shown. Without it a bundle that is already in the browser cache can run before anything is visible. Acts only while rustpack is enabled (the first switch). Takes effect on the next page load. Default: on.</comment>
+                    <comment>
+                        Every admin page is shown before its bundles run. Acts while Rustpack is enabled in the admin;
+                        takes effect on the next page load.
+                    </comment>
                 </field>
-                <field id="prerender" translate="label comment" type="select" sortOrder="65" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="prerender" translate="label comment" type="select" sortOrder="65"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Prepare the next admin page ahead of the click</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/admin/prerender</config_path>
-                    <comment>The browser prepares the page an admin is likely to open next, so that it appears at once: the page a form's Back button goes to, as soon as the form opens, and an admin link the pointer rests on. Chrome and Edge only; other browsers ignore it. A prepared page is requested like a visit, so the server refuses every such request that is not a plain read-only page (an action that declares GET only and has a page layout of its own, a signed-in admin, no one-time message waiting) with an empty answer (status 409); the browser then loads that page the normal way on the click. Only on pages that get the bundles. Acts only while rustpack is enabled (the first switch). Takes effect on the next page load. Default: on.</comment>
+                    <comment>
+                        Chrome and Edge prepare the admin page likely opened next; the server refuses (409) any such
+                        request that is not a plain read-only page. Acts while Rustpack is enabled; takes effect on the
+                        next page load.
+                    </comment>
                 </field>
-                <field id="build_unused" translate="label comment" type="select" sortOrder="90" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="build_unused" translate="label comment" type="select" sortOrder="90"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Also build bundles for themes and languages not in use</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/build/unused</config_path>
-                    <comment>Off (the default), the static content deploy builds bundles only for the themes and languages pages are served on: on the storefront the theme and language of every store view and themes set through design exceptions, scheduled design changes or a custom design; in the admin every theme, in the default language and the interface language of every active admin user. A theme or language named on the deploy command is always built. This is read from the database the deploy runs against: switch this on when static content is deployed against another database (a build machine). A page on anything else loads the normal way, and rustpack:status lists it as "not in use, not built". On, bundles are built for every deployed theme and language (longer deploy). Takes effect at the next static content deploy.</comment>
+                    <comment>
+                        Off, the deploy builds bundles only for the themes and languages in use, read from the database
+                        it runs against. Switch it on when static content is deployed against another database (a build
+                        machine).
+                    </comment>
                 </field>
             </group>
-            <group id="rustpack_storefront" translate="label" type="text" sortOrder="991" showInDefault="1" showInWebsite="1" showInStore="1">
+            <group id="rustpack_storefront" translate="label" type="text" sortOrder="991"
+                   showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Rustpack storefront</label>
-                <field id="build" translate="label comment" type="select" sortOrder="10" showInDefault="1" showInWebsite="0" showInStore="0">
+                <field id="build" translate="label comment" type="select" sortOrder="10"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
                     <label>Build storefront bundles at deploy</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/storefront/build</config_path>
-                    <comment>The static content deploy also builds per-page bundles for every deployed storefront theme and locale (longer deploy, more files in pub/static). A theme whose pages do not load RequireJS gets none. Building alone changes no page. Takes effect at the next static content deploy. Default: on. Check with bin/magento rustpack:status.</comment>
+                    <comment>
+                        The static content deploy also builds bundles for every deployed storefront theme and locale; a
+                        theme without RequireJS gets none. Takes effect at the next static content deploy.
+                    </comment>
                 </field>
-                <field id="enabled" translate="label comment" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1">
+                <field id="enabled" translate="label comment" type="select" sortOrder="20"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
                     <label>Use Rustpack bundles on the storefront</label>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <config_path>rustpack/storefront/enabled</config_path>
-                    <comment>Storefront pages of this store view load their JavaScript as per-page bundles. Needs bundles built at the last deploy (the switch above). Pages load the normal way whenever the bundles are missing or stale, and a page type steps back by itself until the next deploy when other code changes what Rustpack wrote into the page. Pages already in the page cache change only when the cache is cleaned. Default: on; set it to No for one store view, or in the default scope for all. Check with bin/magento rustpack:status.</comment>
+                    <comment>
+                        Storefront pages of this store view use the bundles built at the last deploy; any problem means
+                        normal loading. Pages already in the page cache change only after the cache is cleaned.
+                    </comment>
                 </field>
-                <field id="exclude_handles" translate="label comment" type="textarea" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                <field id="exclude_handles" translate="label comment" type="textarea" sortOrder="30"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
                     <label>Page types without bundles</label>
                     <config_path>rustpack/storefront/exclude_handles</config_path>
-                    <comment>Layout handles, one per line or comma separated. A page that has one of them loads the normal way. Empty by default.</comment>
+                    <comment>
+                        Layout handles, one per line or comma separated; a page with one of them loads the normal way.
+                    </comment>
                 </field>
             </group>
         </section>
