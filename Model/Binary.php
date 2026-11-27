@@ -6,14 +6,14 @@ namespace Storeframe\Rustpack\Model;
 use Magento\Framework\Component\ComponentRegistrar;
 
 /**
- * The rustpack binaries shipped inside this module: bin/rustpack-x86_64 and bin/rustpack-aarch64, static
- * builds of the same source, each with its own .sha256. The host's architecture picks one. The module
+ * The rustpack binaries shipped inside this module: bin/rustpack-x86_64 and bin/rustpack-aarch64, builds
+ * of the same source against glibc (Debian 12, glibc 2.36 or newer on the host), each with its own .sha256. The host's architecture picks one. The module
  * accepts exactly the version it ships with, and only when the chosen file's sha256 equals its pin.
  */
 class Binary
 {
     /** `rustpack --version` output this module release accepts. */
-    public const ACCEPTED_VERSION = 'rustpack 0.9.0 (manifest format 1)';
+    public const ACCEPTED_VERSION = 'rustpack 0.9.1 (manifest format 1)';
 
     /** Manifest format this module reads. */
     public const MANIFEST_FORMAT = 1;

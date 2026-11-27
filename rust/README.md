@@ -13,7 +13,7 @@ All run in a capped throwaway container, so the host stays responsive.
 | Tests | `dev/cargo.sh test test --locked` |
 | Debug build | `dev/cargo.sh dev build --locked` |
 | Dependency and `unsafe` check | `dev/depcheck.sh` |
-| Release binaries, x86_64 and aarch64 (static) | `dev/release.sh <out-dir>` |
+| Release binaries, x86_64 and aarch64 (glibc 2.34 or newer on the host) | `dev/release.sh <out-dir>` |
 
 `dev/release.sh` writes `rustpack-x86_64` and `rustpack-aarch64`, each with a `.sha256`. These four files are what the module ships in its `bin/` folder; the module accepts exactly one version string (`Model/Binary.php`), so bump both together.
 
@@ -28,7 +28,7 @@ One `rustpack build` handles one area and theme with all its languages. Besides 
 | `brotli: N bundles compressed now, N taken from an earlier folder` | compression is the costly step. A bundle whose bytes the previous release (or another theme of this deploy) already has is not compressed again; its `.br` is taken only after it decompresses to the same bytes. |
 | `time by kind of work (summed over threads): …` | where the time went: discover, read, parse, scan, graph, render, check, hash, brotli, write, verify, carry, dedupe. Phases that run on several threads add up their threads. |
 
-## How a build stays fast (0.9.0)
+## How a build stays fast
 
 Every bundle is still made from the source files of each build; nothing of an earlier build is trusted except a `.br` that decompresses to the same bytes. What is avoided is doing the same work twice inside one run:
 

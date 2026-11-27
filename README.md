@@ -106,6 +106,7 @@ No deploy needed. The bundle files stay on disk and do no harm.
 ## Known limits
 
 - The ARM version of the helper program is included but has not run on a real ARM server yet.
+- The helper program needs glibc 2.34 or newer (Debian 12, Ubuntu 22.04 and later). It does not run on Alpine (musl) images. Where it cannot run, nothing is built and pages load the normal way.
 - Not yet tried on a production shop or on a shop with a Hyvä storefront (such themes are detected and get no storefront bundles; their admin still does).
 - Only Chromium-based browsers were measured.
 - If the admin's shared bundle arrives more than 30 seconds late, the product edit page can show script errors.
