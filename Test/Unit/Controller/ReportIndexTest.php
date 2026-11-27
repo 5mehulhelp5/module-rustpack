@@ -5,6 +5,7 @@ namespace Storeframe\Rustpack\Test\Unit\Controller;
 
 use Magento\Backend\App\Action\Context;
 use Magento\Framework\App\CacheInterface;
+use Magento\Framework\AuthorizationInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\Request\Http;
 use Magento\Framework\App\State;
@@ -303,6 +304,40 @@ class ReportIndexTest extends TestCase
             ['grid_data_once: not active: not applied'],
             self::featureLines($selfCheck, ['ok' => false] + $applied),
             'feature line, enabled 1 but manifest not ok'
+        );
+    }
+
+    public function testTheEndpointNeedsAnyAdminResource(): void
+    {
+        $asked = [];
+        $deny = false;
+        $authorization = $this->createStub(AuthorizationInterface::class);
+        $authorization->method('isAllowed')->willReturnCallback(
+            static function ($resource, $privilege = null) use (&$asked, &$deny): bool {
+                $asked[] = $resource;
+                return $resource === 'Magento_Backend::admin' && !$deny;
+            }
+        );
+        $context = $this->createStub(Context::class);
+        $context->method('getRequest')->willReturn($this->createStub(Http::class));
+        $context->method('getAuthorization')->willReturn($authorization);
+        $selfCheck = $this->selfCheck([SelfCheck::XML_ADMIN_ENABLED => true]);
+        $controller = new Index(
+            $context,
+            $this->createStub(JsonFactory::class),
+            $this->counter($selfCheck),
+            $selfCheck
+        );
+        $isAllowed = new \ReflectionMethod(Index::class, '_isAllowed');
+        $isAllowed->setAccessible(true);
+
+        $allowed = $isAllowed->invoke($controller);
+        $deny = true;
+        $denied = $isAllowed->invoke($controller);
+        self::assertSame(
+            ['Magento_Backend::admin', true, false, ['Magento_Backend::admin', 'Magento_Backend::admin']],
+            [Index::ADMIN_RESOURCE, $allowed, $denied, $asked],
+            'new: the endpoint asks the ACL for Magento_Backend::admin, no override'
         );
     }
 }

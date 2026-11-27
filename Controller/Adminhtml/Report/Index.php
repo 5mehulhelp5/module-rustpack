@@ -12,8 +12,9 @@ use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\SelfCheck;
 
 /**
- * Admin report endpoint of fallback.js: POST only, any logged-in admin session and its form key
- * (checked by the backend action before dispatch). A fallback event goes to the error counter,
+ * Admin report endpoint of fallback.js: POST only, a logged-in admin whose role has any admin
+ * resource (the default ADMIN_RESOURCE, Magento_Backend::admin) and its form key, all checked by the
+ * backend action before dispatch. A fallback event goes to the error counter,
  * which counts fixed keys only. The request text is never echoed, and stored only as ids found
  * in the current manifest.
  */
@@ -26,16 +27,6 @@ class Index extends Action implements HttpPostActionInterface
         private readonly SelfCheck $selfCheck
     ) {
         parent::__construct($context);
-    }
-
-    /**
-     * Any logged-in admin may report: login is enforced by the backend authentication before
-     * dispatch, the form key by the backend action; the endpoint only increments fixed counters,
-     * so a role restriction would only undercount.
-     */
-    protected function _isAllowed(): bool
-    {
-        return true;
     }
 
     public function execute(): Json
