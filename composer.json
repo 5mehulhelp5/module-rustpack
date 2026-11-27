@@ -5,10 +5,26 @@
     "license": "proprietary",
     "require": {
         "php": ">=8.1",
-        "magento/framework": "*"
+        "magento/framework": "*",
+        "magento/module-backend": "*",
+        "magento/module-csp": "*",
+        "magento/module-deploy": "*",
+        "magento/module-require-js": "*",
+        "magento/module-store": "*",
+        "magento/module-theme": "*",
+        "magento/module-ui": "*"
     },
     "autoload": {
-        "files": ["registration.php"],
-        "psr-4": {"Storeframe\\Rustpack\\": ""}
+        "files": [
+            "registration.php"
+        ],
+        "psr-4": {
+            "Storeframe\\Rustpack\\": ""
+        }
+    },
+    "archive": {
+        "exclude": [
+            "/rust"
+        ]
     }
 }
