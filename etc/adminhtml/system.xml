@@ -24,7 +24,8 @@
                     <config_path>rustpack/admin/template_guard</config_path>
                     <comment>
                         Admin pages skip a JSON parse of every UI template that almost always fails; results stay
-                        identical. Acts through the bundles; a change takes effect after the next static content deploy.
+                        identical. Switching it on takes the next static content deploy; switching it off stops its
+                        bundle at once.
                     </comment>
                 </field>
                 <field id="grid_data_once" translate="label comment" type="select" sortOrder="30"
@@ -45,7 +46,8 @@
                     <config_path>rustpack/admin/grid_rows_early</config_path>
                     <comment>
                         Standard admin grids request their rows as soon as filters, paging and sorting are known, never
-                        twice. Acts through the bundles; a change takes effect after the next static content deploy.
+                        twice. Switching it on takes the next static content deploy; switching it off stops its bundle
+                        at once.
                     </comment>
                 </field>
                 <field id="pagebuilder_on_open" translate="label comment" type="select" sortOrder="40"
@@ -55,8 +57,8 @@
                     <config_path>rustpack/admin/pagebuilder_on_open</config_path>
                     <comment>
                         A Page Builder stage shown at load is created when its field comes into view or "Edit with Page
-                        Builder" is pressed. Acts through the bundles; a change takes effect after the next static
-                        content deploy.
+                        Builder" is pressed. Switching it on takes the next static content deploy; switching it off
+                        stops its bundle at once.
                     </comment>
                 </field>
                 <field id="paint_first" translate="label comment" type="select" sortOrder="60"
@@ -76,8 +78,8 @@
                     <config_path>rustpack/admin/prerender</config_path>
                     <comment>
                         Chrome and Edge prepare the admin page likely opened next; the server refuses (409) any such
-                        request that is not a plain read-only page. Acts while Rustpack is enabled; takes effect on the
-                        next page load.
+                        request that is not a plain read-only page. Only on pages that get the bundles, while Rustpack
+                        is enabled; takes effect on the next page load.
                     </comment>
                 </field>
                 <field id="build_unused" translate="label comment" type="select" sortOrder="90"
