@@ -25,7 +25,8 @@
     },
     "archive": {
         "exclude": [
-            "/rust"
+            "/rust",
+            "/RESEARCH.md"
         ]
     }
 }

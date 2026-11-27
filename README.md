@@ -1,6 +1,6 @@
 # Rustpack: the fastest Magento admin and storefront that still run RequireJS and Knockout, built in Rust
 
-Module `Storeframe_Rustpack`. The result of 58 measured experiments: what survived is in this module, what did not is in [RESEARCH.md](RESEARCH.md).
+Module `Storeframe_Rustpack`. The result of 58 measured experiments: what survived is in this module, what did not is in [RESEARCH.md](https://gitlab.com/storeframe/magento/modules/module-rustpack/-/blob/main/RESEARCH.md) in the module repository (not part of the installed package).
 
 Rustpack makes the Magento 2 / Mage-OS admin and storefront load their JavaScript much faster, **without replacing RequireJS, Knockout or the UI components**. Every extension keeps working as it did.
 
@@ -20,7 +20,7 @@ A Magento page does not load its JavaScript once. RequireJS discovers it piece b
 | Baler | Bundles from a static scan | Storefront only, one bundle per theme, never finished |
 | A new storefront (Hyvä and similar) | Drops RequireJS and Knockout from the storefront | The fastest storefront, but a rebuild of the theme, and extensions need compatible versions. The admin is unchanged |
 | A new admin (server-rendered, or a single-page app) | Replaces the admin UI | Fastest admin, but breaks every extension that adds admin screens, grids or form fields |
-| Faster versions of Knockout, RequireJS, jQuery or Prototype with the same API | Swaps the libraries underneath, extensions unchanged | Tried piece by piece: only Magento's template helper was a real hot spot (fixed in Rustpack). The libraries themselves compile in milliseconds, so slimmer versions gained 1–20 ms; see RESEARCH.md |
+| Faster versions of Knockout, RequireJS, jQuery or Prototype with the same API | Swaps the libraries underneath, extensions unchanged | Tried piece by piece: only Magento's template helper was a real hot spot (fixed in Rustpack). The libraries themselves compile in milliseconds, so slimmer versions gained 1–20 ms; see RESEARCH.md in the module repository |
 | **Rustpack** | Reads the shop's own code at deploy and builds one shared bundle plus one bundle per page type, for admin and storefront | Keeps the existing stack, so it cannot remove Knockout's own work on the page; see "Where the ceiling is" |
 
 Rustpack is the furthest you can go while keeping RequireJS, Knockout and full extension compatibility. Beyond it the next step is replacing the frontend itself.
