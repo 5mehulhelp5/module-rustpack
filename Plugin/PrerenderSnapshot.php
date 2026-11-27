@@ -72,7 +72,12 @@ class PrerenderSnapshot
             $this->messages->settle();
         } catch (\Throwable $e) {
             // the answer goes out as it is
-            $this->logger->error('rustpack: prerender messages not settled: ' . $e->getMessage());
+            try {
+                $this->logger->error('rustpack: prerender messages not settled: ' . $e->getMessage());
+            } catch (\Throwable $logFailure) {
+                // a log that cannot be written must not fail the request either
+                unset($logFailure);
+            }
         }
         return $result;
     }

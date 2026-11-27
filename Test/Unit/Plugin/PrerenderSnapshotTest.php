@@ -435,4 +435,19 @@ class PrerenderSnapshotTest extends TestCase
             'new: a failure while settling: the result goes out as it is, the failure is logged'
         );
     }
+
+    public function testALoggerThatFailsDoesNotEscape(): void
+    {
+        $front = $this->createStub(FrontControllerInterface::class);
+        $messages = $this->createStub(PrerenderMessages::class);
+        $messages->method('settle')->willThrowException(new \RuntimeException('session gone'));
+        $logger = $this->createStub(LoggerInterface::class);
+        $logger->method('error')->willThrowException(new \RuntimeException('log not writable'));
+        $plugin = new PrerenderSnapshot($this->selfCheck(self::ON), new PrerenderGuard(), $messages, $logger);
+        self::assertSame(
+            'the result',
+            $plugin->afterDispatch($front, 'the result'),
+            'new: settling and logging both fail: the result still goes out as it is'
+        );
+    }
 }
