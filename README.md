@@ -1,10 +1,10 @@
-# Storeframe_Rustpack
+# Rustpack: the fastest Magento admin and storefront that still run RequireJS and Knockout, built in Rust
+
+Module `Storeframe_Rustpack`. The result of 58 measured experiments: what survived is in this module, what did not is in [RESEARCH.md](RESEARCH.md).
 
 Rustpack makes the Magento 2 / Mage-OS admin and storefront load their JavaScript much faster, **without replacing RequireJS, Knockout or the UI components**. Every extension keeps working as it did.
 
 It is a normal Magento module with a small helper program (written in Rust) inside it. The program prepares script bundles during the deploy; the module puts them on the pages.
-
-What was tried, what it gained and why some ideas were dropped: [RESEARCH.md](RESEARCH.md).
 
 ## The problem
 
