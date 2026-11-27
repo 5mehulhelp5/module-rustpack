@@ -27,6 +27,7 @@ use Psr\Log\LoggerInterface;
 use Storeframe\Rustpack\Console\Command\Build;
 use Storeframe\Rustpack\Console\Command\Status;
 use Storeframe\Rustpack\Model\Binary;
+use Storeframe\Rustpack\Model\Build\BundleBuilder;
 use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\InUse;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -203,7 +204,7 @@ class BuildBundlesAreasTest extends TestCase
      *
      * @param array<string, mixed> $config config path (or `path|store id`) => value; 'throw' makes every read fail;
      *     'mode' the application mode (default production)
-     * @return array<string, mixed> root, binary, saved (context => saved hashes), log, plugin, selfCheck,
+     * @return array<string, mixed> root, binary, saved (context => saved hashes), log, builder, plugin, selfCheck,
      *     cache, inUse
      */
     private function release(array $config = []): array
@@ -333,7 +334,7 @@ class BuildBundlesAreasTest extends TestCase
                 return 'stand-in reason';
             }
         };
-        $plugin = new BuildBundles(
+        $builder = new BundleBuilder(
             $binary,
             $filesystem,
             new HashGenerator(),
@@ -348,7 +349,8 @@ class BuildBundlesAreasTest extends TestCase
             'binary' => $binary,
             'saved' => &$saved,
             'log' => &$log,
-            'plugin' => $plugin,
+            'builder' => $builder,
+            'plugin' => new BuildBundles($builder),
             'selfCheck' => $selfCheck,
             'cache' => $cache,
             'inUse' => $inUse,
@@ -1028,7 +1030,7 @@ class BuildBundlesAreasTest extends TestCase
     {
         // started by its own command, after a static content deploy that did not start it: builds what is missing
         $r = $this->release(self::ON);
-        $r['plugin']->build([], true);
+        $r['builder']->build([], true);
         self::assertSame(
             ['adminhtml Acme/backend en_US', 'frontend Acme/plain en_US', 'frontend Acme/store en_US,nl_NL'],
             $r['binary']->builds,
@@ -1038,7 +1040,7 @@ class BuildBundlesAreasTest extends TestCase
         // started by its own command after the deploy already built: nothing is built twice, and it says so
         $r = $this->deployedOn();
         $r['binary']->builds = [];
-        $r['plugin']->build([], true);
+        $r['builder']->build([], true);
         self::assertSame([], $r['binary']->builds, 'own command, already built: nothing built');
         self::assertSame(
             [
@@ -1058,7 +1060,7 @@ class BuildBundlesAreasTest extends TestCase
         $this->deploy($r);
         self::remove($r['root'] . '/pub/static/frontend/Acme/store/nl_NL/rustpack');
         $r['binary']->builds = [];
-        $r['plugin']->build([], true);
+        $r['builder']->build([], true);
         self::assertSame(
             ['frontend Acme/store nl_NL'],
             $r['binary']->builds,
@@ -1072,7 +1074,7 @@ class BuildBundlesAreasTest extends TestCase
         $older = str_replace('"deployed_version":"7"', '"deployed_version":"6"', (string) file_get_contents($m));
         file_put_contents($m, $older);
         $r['binary']->builds = [];
-        $r['plugin']->build(['area' => ['adminhtml']], true);
+        $r['builder']->build(['area' => ['adminhtml']], true);
         self::assertSame(
             ['adminhtml Acme/backend en_US'],
             $r['binary']->builds,
@@ -1090,7 +1092,7 @@ class BuildBundlesAreasTest extends TestCase
         $r['inUse']->answers = $inUse;
         $this->deploy($r, ['theme' => ['Acme/store', 'Acme/backend']]);
         $r['binary']->builds = [];
-        $r['plugin']->build([], true);
+        $r['builder']->build([], true);
         $skip = $r['root'] . '/pub/static/frontend/Acme/plain/en_US/rustpack/skip.json';
         self::assertSame([], $r['binary']->builds, 'own command after a deploy with named themes: nothing built');
         self::assertTrue(is_file($skip), 'own command after a deploy with named themes: the left-out theme is marked');
@@ -1104,7 +1106,7 @@ class BuildBundlesAreasTest extends TestCase
         $r['inUse']->answers = $inUse;
         $this->deploy($r, ['theme' => ['Acme/plain', 'Acme/backend']]);
         $r['binary']->builds = [];
-        $r['plugin']->build([], true);
+        $r['builder']->build([], true);
         $skip = $r['root'] . '/pub/static/frontend/Acme/plain/en_US/rustpack/skip.json';
         self::assertTrue(
             is_file($skip) && str_contains((string) file_get_contents($skip), 'no-requirejs'),
@@ -1122,7 +1124,7 @@ class BuildBundlesAreasTest extends TestCase
         // an area with no deployed static content: nothing is said to be built
         $r = $this->release(self::ON);
         self::remove($r['root'] . '/pub/static/frontend');
-        $r['plugin']->build([], true);
+        $r['builder']->build([], true);
         self::assertSame(
             [],
             self::logged($r, static fn(string $l): bool => str_contains($l, 'frontend: already built')),
@@ -1199,7 +1201,7 @@ class BuildBundlesAreasTest extends TestCase
             $input->method('getOption')->willReturn('2');
             $execute = new \ReflectionMethod(Build::class, 'execute');
             $output = $this->createStub(OutputInterface::class);
-            $codes[$name] = $execute->invoke(new Build($r['plugin']), $input, $output);
+            $codes[$name] = $execute->invoke(new Build($r['builder']), $input, $output);
         }
         self::assertSame(
             ['builds' => 0, 'a theme fails' => 0],

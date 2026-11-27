@@ -13,7 +13,7 @@
     </type>
     <type name="Storeframe\Rustpack\Console\Command\Build">
         <arguments>
-            <argument name="buildBundles" xsi:type="object">Storeframe\Rustpack\Plugin\BuildBundles\Proxy</argument>
+            <argument name="bundleBuilder" xsi:type="object">Storeframe\Rustpack\Model\Build\BundleBuilder\Proxy</argument>
         </arguments>
     </type>
     <type name="Storeframe\Rustpack\Console\Command\Status">

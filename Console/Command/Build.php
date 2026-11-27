@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustpack\Console\Command;
 
-use Storeframe\Rustpack\Plugin\BuildBundles;
+use Storeframe\Rustpack\Model\Build\BundleBuilder;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -11,7 +11,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * `bin/magento rustpack:build`: starts the build the static content deploy starts
- * (Plugin/BuildBundles.php), for a deploy whose static content another tool than Magento
+ * (Model/Build/BundleBuilder.php), for a deploy whose static content another tool than Magento
  * deployed. Run it after the static content is in place and before the release goes live.
  * A theme and language that already has this deploy's bundles is left alone, so running it after
  * Magento's own static content deploy costs one start of Magento and builds nothing. Always exits
@@ -24,9 +24,9 @@ class Build extends Command
     /**
      * Constructor.
      *
-     * @param BuildBundles $buildBundles
+     * @param BundleBuilder $bundleBuilder
      */
-    public function __construct(private readonly BuildBundles $buildBundles)
+    public function __construct(private readonly BundleBuilder $bundleBuilder)
     {
         parent::__construct();
     }
@@ -47,7 +47,7 @@ class Build extends Command
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $this->buildBundles->build([self::JOBS => (int) $input->getOption(self::JOBS)], true);
+        $this->bundleBuilder->build([self::JOBS => (int) $input->getOption(self::JOBS)], true);
         return Command::SUCCESS;
     }
 }
