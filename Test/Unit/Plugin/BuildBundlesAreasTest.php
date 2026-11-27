@@ -453,7 +453,6 @@ class BuildBundlesAreasTest extends TestCase
     private function storefrontLines(array $r, StepBack $stepBack): array
     {
         $method = (new \ReflectionClass(Status::class))->getMethod('storefrontLines');
-        $method->setAccessible(true);
         return preg_replace(
             '/first \d{4}-\d\d-\d\d \d\d:\d\d UTC/',
             'first T UTC',
@@ -917,7 +916,6 @@ class BuildBundlesAreasTest extends TestCase
         );
         $status = $this->statusCommand($r, new StepBack($r['cache'], $r['selfCheck'], $this->lock()));
         $execute = (new \ReflectionClass(Status::class))->getMethod('execute');
-        $execute->setAccessible(true);
         $execute->invoke($status, $this->createStub(InputInterface::class), $output);
         self::assertSame(
             [
@@ -1150,7 +1148,6 @@ class BuildBundlesAreasTest extends TestCase
             }
         );
         $execute = new \ReflectionMethod(Status::class, 'execute');
-        $execute->setAccessible(true);
         $code = $execute->invoke(
             $this->statusCommand($r, new StepBack($r['cache'], $r['selfCheck'], $this->lock())),
             $this->createStub(InputInterface::class),
@@ -1201,7 +1198,6 @@ class BuildBundlesAreasTest extends TestCase
             $input = $this->createStub(InputInterface::class);
             $input->method('getOption')->willReturn('2');
             $execute = new \ReflectionMethod(Build::class, 'execute');
-            $execute->setAccessible(true);
             $output = $this->createStub(OutputInterface::class);
             $codes[$name] = $execute->invoke(new Build($r['plugin']), $input, $output);
         }

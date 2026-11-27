@@ -329,7 +329,6 @@ class ReportIndexTest extends TestCase
             $selfCheck
         );
         $isAllowed = new \ReflectionMethod(Index::class, '_isAllowed');
-        $isAllowed->setAccessible(true);
 
         $allowed = $isAllowed->invoke($controller);
         $deny = true;
