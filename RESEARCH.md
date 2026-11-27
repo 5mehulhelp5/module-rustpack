@@ -53,6 +53,7 @@ The bolder idea: keep the same API, so every extension still works, but swap wha
 |---|---|---|
 | **Knockout 2.0: compile each template string once** | The hottest spot in the admin is Magento's template helper: 138 ms on product edit, from running `eval` on every call (74 ms) and a `JSON.parse` that throws (60 ms). Compiling once saves 74–90 ms, with byte-equal saved data | **Yes**, part of `template_guard` |
 | Knockout 2.0: create closed sections later | −158 ms (simple product), −44 ms (complex); mostly moves work, and saving early loses fields | No |
+| The same, safe on save: every save button waits until the remaining sections exist | Data equal on every save path (22 of 22 settled loads, 6 of 6 early saves). Gain 25–46 ms on "usable", inside the spread of two identical runs (up to 128 ms); all parts exist 0.2–0.7 s later and total script time rises by about 0.1 s | No: work moves, it does not disappear |
 | Knockout 2.0: precompiled bindings | 10–20 ms; Knockout already caches them | No |
 | Knockout 2.0: adopt prebuilt HTML instead of drawing it | Looks ready 0.7–1.2 s sooner, but works only 30–65 ms sooner (at most 75–215 ms). Not shareable between products or logins. Showing it and then redrawing is slower and causes script errors | No |
 | RequireJS 2.0: a ready-made id → URL table and mixins merged at build time | Estimated under 0.2 s and sensitive to timing | No |
@@ -95,6 +96,7 @@ What would change the answer: one combined package of the safe pieces, measured 
 | Grid rows handed over at once from a cache | Data 11 ms later or 96 ms sooner (bar 300 ms); the browser's own work still gates the rows by 1.2–1.5 s | No |
 | Start the grid request before the grid exists | Filters and paging are not known yet: wrong rows, then a second request | No |
 | Cache the product form description between loads | Would save 0.23 s, but no two descriptions were ever equal (0 of 13 similar products) | No |
+| Cache only the field description, per attribute set | It is 23–27% of the page's server time, but 0 of 49 product pairs in a set had the same description once values were removed: it changes with the product's websites, store-view values and locale. Cacheable part at most 89–107 ms | No |
 | Shrink the data inside the page | 20–25 KB on the wire, 3.5 ms to parse | No |
 | Record which bundled modules each page really uses, and split bundles by it | Counts were exact, but no build change ever showed a gain from them | No, removed |
 
