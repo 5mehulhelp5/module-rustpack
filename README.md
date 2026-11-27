@@ -61,6 +61,12 @@ On a light admin with few extensions there is nothing to gain: the stock loading
 - **No Magento or extension file is changed.** Only plugins, observers, layout and settings.
 - **Production mode only.** In developer mode it stays out of the way.
 
+## Requirements
+
+- Magento Open Source 2.4.7 or newer, or Mage-OS 3.6 or newer (composer floors: the module versions of Magento 2.4.7).
+- PHP 8.1 to 8.5, as the Magento or Mage-OS version allows.
+- Tested on shops with Mage-OS 3.6 and 4.0 only. On Magento 2.4.7 (PHP 8.1) the module was compiled (`setup:di:compile`) and its unit tests run in a container, not on a shop.
+
 ## Install
 
 Install the module (`app/code/Storeframe/Rustpack`, or the composer package `storeframe/module-rustpack`), enable it and run a normal deploy. From the next page load on, every feature is on.
@@ -70,6 +76,8 @@ It needs production mode, Magento's JS bundling off, JS merging off and static f
 ```
 bin/magento rustpack:status     # is it working, and if not, why
 ```
+
+`rustpack:status` exits with 1 when the admin result is NOT READY (also in developer mode or with JS bundling on) and with 0 otherwise, also while switched off. `rustpack:build` always exits with 0, so it never fails a deploy.
 
 The deploy builds bundles only for the themes and languages that are used, which takes seconds. If your deploy prepares the static files with another tool than `setup:static-content:deploy`, run `bin/magento rustpack:build` after that step.
 
@@ -123,11 +131,13 @@ No deploy needed. The bundle files stay on disk and do no harm.
 | `view/base/web/js/fallback.js` | the safety script in the browser |
 | `Console/Command/Status.php` | `rustpack:status` |
 
-Tests are plain scripts, no PHPUnit or Magento needed:
+PHP unit tests are PHPUnit tests (PHPUnit 9.6 to 12) in the Magento layout; run them from a Magento or Mage-OS project
+that has the module in `app/code/Storeframe/Rustpack` (or in `vendor/`), with Magento's unit test configuration.
+The JavaScript tests are plain node scripts:
 
 ```
-for f in $(find Test/Unit -name '*Test.php'); do php "$f"; done
-for f in $(find Test/Unit -name '*Test.js'); do node "$f"; done
+cd dev/tests/unit && ../../../vendor/bin/phpunit -c phpunit.xml.dist ../../../app/code/Storeframe/Rustpack/Test/Unit
+cd ../../.. && for f in $(find app/code/Storeframe/Rustpack/Test/Unit -name '*Test.js'); do node "$f"; done
 ```
 
 Rules for changes: no theme, extension or page names in the code; never change Magento or extension files; every feature has its own setting; any failure must leave the page loading the normal way.
