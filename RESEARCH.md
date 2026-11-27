@@ -1,6 +1,6 @@
 # Rustpack: what was tried
 
-Every idea below was meant to make the Magento admin or storefront faster while keeping RequireJS, Knockout and extension compatibility. Each one was measured; the ones that did not clear their bar were dropped.
+Every idea below was meant to make the Magento admin or storefront faster while keeping RequireJS, Knockout and extension compatibility. Each one was measured, or estimated where the estimate already fell below its bar; the ones that did not clear their bar were dropped.
 
 Unless noted, numbers come from a heavy admin (Mage-OS 3.6, many extensions), warm browser, with and without Rustpack measured in the same hour. "Usable" is the time from opening a page until it can be used.
 
@@ -38,13 +38,33 @@ So the browser is the slow part: first the chain of small RequireJS requests, th
 |---|---|---|
 | Skip the template check that almost always fails | CMS page edit about −17% in one run, product grid −4.5%. 0 differences from stock in 14,000 calls | **Yes** (`template_guard`) |
 | Page Builder starts when it comes into view | Spinner gone 0.28 s sooner warm, 0.54 s sooner on a first visit | **Yes** (`pagebuilder_on_open`) |
-| Build closed form sections only when opened | Only 43 ms sooner (bar 100 ms); work moves rather than disappears, and an early save loses fields | No |
-| Precompiled Knockout bindings | 10–20 ms, not visible | No |
+| Build closed form sections only when opened | Only 43 ms sooner (bar 100 ms); work moves rather than disappears, and an early save loses fields | No (see also "Knockout 2.0" below) |
 | Templates prepared at deploy | At most 77–103 ms of script time (bar 200 ms); templates are already bundled | No |
 | A greyed form skeleton from the server | Shown from first paint but removed 0.1–0.3 s too early; layout jump and speed unchanged | No |
 | An admin that never reloads the page | −16 to −28%, but forms doubled their fields and memory grew from 33 to 80 MB in 10 visits | No |
 | Prepare the next admin page before the click | Back from a form: 1.5 s → 0.15 s | **Yes** (`prerender`), with server rules so only harmless pages are prepared |
 | Back/forward cache in the admin | Blocked by Magento's no-store header, a security choice | No |
+
+## Replacing the libraries with faster versions
+
+The bolder idea: keep the same API, so every extension still works, but swap what runs underneath. A "Knockout 2.0", a "RequireJS 2.0", and slim versions of the older libraries built on what browsers now do natively.
+
+| Idea | Result | Kept? |
+|---|---|---|
+| **Knockout 2.0: compile each template string once** | The hottest spot in the admin is Magento's template helper: 138 ms on product edit, from running `eval` on every call (74 ms) and a `JSON.parse` that throws (60 ms). Compiling once saves 74–90 ms, with byte-equal saved data | **Yes**, part of `template_guard` |
+| Knockout 2.0: create closed sections later | −158 ms (simple product), −44 ms (complex); mostly moves work, and saving early loses fields | No |
+| Knockout 2.0: precompiled bindings | 10–20 ms; Knockout already caches them | No |
+| Knockout 2.0: adopt prebuilt HTML instead of drawing it | Looks ready 0.7–1.2 s sooner, but works only 30–65 ms sooner (at most 75–215 ms). Not shareable between products or logins. Showing it and then redrawing is slower and causes script errors | No |
+| RequireJS 2.0: a ready-made id → URL table and mixins merged at build time | Estimated under 0.2 s and sensitive to timing | No |
+| RequireJS 2.0: faster scheduling (microtasks) or a synchronous loader | Page errors on every product edit load | No |
+| RequireJS: let its own `bundles` setting do the work | Standard API, no fork, −17 to −20% on product edit | **Yes**, the loading method |
+| Time-zone data (737 KB, about 40 KB compressed) on the browser's built-in `Intl` | The biggest library candidate on paper. Measured: 5–10 ms to compile and run, and order create never loads it (bar 50 ms) | No |
+| A lighter `moment` on `Date` and `Intl` (storefront) | Estimated about 17 ms on a first visit | No, below the bar |
+| Small helpers on native APIs (cookies, storage, media queries, query strings, an old chart polyfill) | Estimated 1–10 ms each | No, below the bar |
+| jQuery and jQuery UI | Nearly every Magento and extension script depends on them; a rewrite would be a compatibility risk for a few KB | No, kept as they are |
+| Prototype (admin, 219 KB, 63 KB compressed) | Changes built-in browser objects and has hundreds of call sites in core; it cannot be swapped like the others. A native rewrite with the same API is possible in principle but was not tried | Not tried |
+
+The lesson: these libraries are already in the browser's cache and compile in milliseconds. What costs time is the chain of requests and Knockout's work on the page, not the size of the libraries. Only the template helper was a real hot spot, and it is fixed without replacing anything.
 
 ## The server side
 
