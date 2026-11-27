@@ -17,6 +17,7 @@ use Magento\Framework\Message\MessageInterface;
 use Magento\Framework\Message\Notice;
 use Magento\Framework\Message\Success;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Storeframe\Rustpack\Model\PrerenderGuard;
 use Storeframe\Rustpack\Model\PrerenderMessages;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -159,7 +160,12 @@ class PrerenderSnapshotTest extends TestCase
         $c = new CountingMessageCollection();
         $c->addMessage(self::message('saved', 'success'));
         $holder = new PrerenderMessages($this->manager($c, $throws));
-        $plugin = new PrerenderSnapshot($this->selfCheck($flags), new PrerenderGuard(), $holder);
+        $plugin = new PrerenderSnapshot(
+            $this->selfCheck($flags),
+            new PrerenderGuard(),
+            $holder,
+            $this->createStub(LoggerInterface::class)
+        );
         $plugin->beforeDispatch($front, $req);
         $afterBefore = $this->calls;
         $c->addMessage(self::message('licence')); // a predispatch observer
@@ -401,11 +407,32 @@ class PrerenderSnapshotTest extends TestCase
         $plugin = new PrerenderSnapshot(
             $this->selfCheck(null),
             new PrerenderGuard(),
-            new PrerenderMessages($this->manager(new CountingMessageCollection()))
+            new PrerenderMessages($this->manager(new CountingMessageCollection())),
+            $this->createStub(LoggerInterface::class)
         );
         $this->flagsAsked = 0;
         $plugin->beforeDispatch($front, $this->request([]));
         $plugin->afterDispatch($front, null);
         self::assertSame(0, $this->flagsAsked, 'normal request: the switch is not read');
+    }
+
+    public function testAFailureWhileSettlingIsLogged(): void
+    {
+        $front = $this->createStub(FrontControllerInterface::class);
+        $messages = $this->createStub(PrerenderMessages::class);
+        $messages->method('settle')->willThrowException(new \RuntimeException('session gone'));
+        $logged = [];
+        $logger = $this->createStub(LoggerInterface::class);
+        $logger->method('error')->willReturnCallback(
+            static function ($message, array $context = []) use (&$logged): void {
+                $logged[] = (string) $message;
+            }
+        );
+        $plugin = new PrerenderSnapshot($this->selfCheck(self::ON), new PrerenderGuard(), $messages, $logger);
+        self::assertSame(
+            ['the result', ['rustpack: prerender messages not settled: session gone']],
+            [$plugin->afterDispatch($front, 'the result'), $logged],
+            'new: a failure while settling: the result goes out as it is, the failure is logged'
+        );
     }
 }

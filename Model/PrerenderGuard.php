@@ -3,16 +3,19 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustpack\Model;
 
+use Magento\Framework\App\Action\HttpGetActionInterface;
+use Magento\Framework\App\Action\HttpHeadActionInterface;
+
 /**
  * The rule for a request the browser marks as a prerender (a page prepared before anyone asked
- * for it). No Magento classes: tested as it stands. Every doubt is a refusal; the browser then
- * loads the page the normal way on the click.
+ * for it). It only compares interface names and counts, so it is tested as it stands. Every doubt
+ * is a refusal; the browser then loads the page the normal way on the click.
  */
 class PrerenderGuard
 {
-    public const GET = 'Magento\Framework\App\Action\HttpGetActionInterface';
+    public const GET = HttpGetActionInterface::class;
     /** Magento's GET interface extends this one, so every GET action also carries it. */
-    public const HEAD = 'Magento\Framework\App\Action\HttpHeadActionInterface';
+    public const HEAD = HttpHeadActionInterface::class;
     private const METHOD = '#^Magento\\\\Framework\\\\App\\\\Action\\\\Http[A-Za-z]+ActionInterface\z#';
 
     /** A top-level page request made to prerender. Requests from inside a prerendered page (XHR, script, frame) are not. */

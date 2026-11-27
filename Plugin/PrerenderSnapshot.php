@@ -6,6 +6,7 @@ namespace Storeframe\Rustpack\Plugin;
 use Magento\Framework\App\FrontControllerInterface;
 use Magento\Framework\App\Request\Http as HttpRequest;
 use Magento\Framework\App\RequestInterface;
+use Psr\Log\LoggerInterface;
 use Storeframe\Rustpack\Model\PrerenderGuard;
 use Storeframe\Rustpack\Model\PrerenderMessages;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -16,14 +17,15 @@ use Storeframe\Rustpack\Model\SelfCheck;
  * order, the guard among them), a request the browser marks as a prerender has its waiting
  * messages remembered; after it, a refused one gets back what waited before. Any other request,
  * or the switch off: two header reads at most, no session and no message is touched. Nothing here
- * can throw: a failure only means the guard refuses.
+ * can throw: a failure only means the guard refuses; one while settling is logged.
  */
 class PrerenderSnapshot
 {
     public function __construct(
         private readonly SelfCheck $selfCheck,
         private readonly PrerenderGuard $guard,
-        private readonly PrerenderMessages $messages
+        private readonly PrerenderMessages $messages,
+        private readonly LoggerInterface $logger
     ) {
     }
 
@@ -52,6 +54,7 @@ class PrerenderSnapshot
             $this->messages->settle();
         } catch (\Throwable $e) {
             // the answer goes out as it is
+            $this->logger->error('rustpack: prerender messages not settled: ' . $e->getMessage());
         }
         return $result;
     }

@@ -57,14 +57,17 @@ class InUse
         $this->why = '';
         try {
             if ($this->scopeConfig->isSetFlag(self::XML_BUILD_UNUSED)) {
-                return $this->unknown(self::XML_BUILD_UNUSED . ' is on');
+                $this->unknown(self::XML_BUILD_UNUSED . ' is on');
+                return null;
             }
             $use = $area === self::ADMIN ? $this->admin() : $this->storefront();
         } catch (\Throwable $e) {
-            return $this->unknown('not readable: ' . substr($e->getMessage(), 0, 200));
+            $this->unknown('not readable: ' . substr($e->getMessage(), 0, 200));
+            return null;
         }
         if ($use !== null && ($use['themes'] === [] || !$use['locales'])) {
-            return $this->unknown('no theme or no language found');
+            $this->unknown('no theme or no language found');
+            return null;
         }
         return $use;
     }
@@ -75,10 +78,15 @@ class InUse
         return $this->why;
     }
 
-    private function unknown(string $why): ?array
+    /**
+     * Records why the answer is "not known"; the caller then answers null.
+     *
+     * @param string $why
+     * @return void
+     */
+    private function unknown(string $why): void
     {
         $this->why = $why;
-        return null;
     }
 
     /**
@@ -95,7 +103,8 @@ class InUse
             if (is_string($exceptions) && $exceptions !== '') {
                 $exceptions = json_decode($exceptions, true);
                 if (!is_array($exceptions)) {
-                    return $this->unknown('design exceptions of store view ' . $store->getCode() . ' not readable');
+                    $this->unknown('design exceptions of store view ' . $store->getCode() . ' not readable');
+                    return null;
                 }
             }
             foreach ((array) $exceptions as $exception) {
