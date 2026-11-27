@@ -66,6 +66,26 @@ The bolder idea: keep the same API, so every extension still works, but swap wha
 
 The lesson: these libraries are already in the browser's cache and compile in milliseconds. What costs time is the chain of requests and Knockout's work on the page, not the size of the libraries. Only the template helper was a real hot spot, and it is fixed without replacing anything.
 
+### Why the small gains were not added up
+
+Each small idea fell below its own bar, but together they are not nothing. Added up for the heaviest admin screen, product edit (usable in about 1.8–2.4 s warm):
+
+| Group | Combined gain | Problem |
+|---|---|---|
+| Safe pieces: precompiled bindings, time-zone data, cookie and storage helpers | about 20–35 ms (1–2%) | None in behaviour, but every replaced library must match the original's behaviour for every extension, through every Magento upgrade |
+| Plus an address table and mixins merged at build time (RequireJS 2.0) | up to about 200 ms more, estimated only | The closest attempt (faster scheduling) broke the page; the rest is unmeasured |
+| Plus later section creation and prebuilt HTML | about 75–220 ms more | Both change behaviour: fields lost on an early save, script errors on redraw |
+
+On the storefront the slim library pieces add up to about 25 ms on a first visit, against 1–2 s on desktop and 15–21 s on a slow phone.
+
+So it is risk against gain, plus proof:
+
+- **Risk.** A swapped library is used by code nobody here has read: every extension, every custom theme. A small difference in behaviour shows up as a broken checkout or a form that saves wrong data, on some shop, later. The bundles carry no such risk: the code that runs is the original code.
+- **Proof.** Gains of 5–20 ms are smaller than the spread between two identical runs (20–30 ms on these screens). They cannot be shown one by one, only estimated.
+- **Upkeep.** Each replacement is a second copy of a library to keep equal to the original with every Magento release.
+
+What would change the answer: one combined package of the safe pieces, measured as a whole against a single bar (for example 100 ms on product edit). It has not been built; on the numbers above it would land around 30 ms.
+
 ## The server side
 
 | Idea | Result | Kept? |
