@@ -33,6 +33,7 @@ use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Storeframe\Rustpack\Model\Inject\Injector;
 use Storeframe\Rustpack\Model\PageState;
 use Storeframe\Rustpack\Model\ResponseCheck;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -244,19 +245,23 @@ class StorefrontInjectionTest extends TestCase
         });
         $state = new PageState();
         $pages = new StorefrontPage($this->selfCheck($shop), $this->cache($shop), $this->lock($shop));
+        $selfCheck = $this->selfCheck($shop);
         $observer = new InjectBundles(
-            $this->selfCheck($shop),
-            $pageConfig,
-            $repository,
-            $renderer,
+            $selfCheck,
             $this->logger($shop),
-            $backendUrl,
-            $this->createStub(RequestInterface::class),
-            $pool,
-            $state,
-            $this->stepBack($shop),
-            $storeManager,
-            $pages
+            new Injector(
+                $selfCheck,
+                $pageConfig,
+                $repository,
+                $renderer,
+                $backendUrl,
+                $this->createStub(RequestInterface::class),
+                $pool,
+                $state,
+                $this->stepBack($shop),
+                $storeManager,
+                $pages
+            )
         );
         $update = $this->createStub(ProcessorInterface::class);
         $update->method('getHandles')->willReturn($handles);

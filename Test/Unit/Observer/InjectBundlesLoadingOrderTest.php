@@ -28,6 +28,7 @@ use Magento\RequireJs\Block\Html\Head\Config as RequireJsHeadConfig;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Storeframe\Rustpack\Model\Inject\Injector;
 use Storeframe\Rustpack\Model\PageState;
 use Storeframe\Rustpack\Model\SelfCheck;
 use Storeframe\Rustpack\Model\StepBack;
@@ -244,18 +245,21 @@ class InjectBundlesLoadingOrderTest extends TestCase
         $request->method('getParam')->willReturn(null);
         $observer = new InjectBundles(
             $selfCheck,
-            $pageConfig,
-            $assetRepository,
-            $this->renderer(),
             $logger,
-            $backendUrl,
-            $request,
-            $this->integrityPool($hashes),
-            // the storefront's collaborators: never used on an admin page
-            $this->createStub(PageState::class),
-            $this->createStub(StepBack::class),
-            $this->createStub(StoreManagerInterface::class),
-            $this->createStub(StorefrontPage::class)
+            new Injector(
+                $selfCheck,
+                $pageConfig,
+                $assetRepository,
+                $this->renderer(),
+                $backendUrl,
+                $request,
+                $this->integrityPool($hashes),
+                // the storefront's collaborators: never used on an admin page
+                $this->createStub(PageState::class),
+                $this->createStub(StepBack::class),
+                $this->createStub(StoreManagerInterface::class),
+                $this->createStub(StorefrontPage::class)
+            )
         );
         $transport = new DataObject(['html' => self::BLOCK_HTML]);
         $event = new Event(['block' => $this->block(), 'transport' => $transport]);

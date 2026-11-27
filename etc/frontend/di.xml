@@ -3,7 +3,7 @@
     <type name="Magento\Framework\View\Page\Config\Renderer">
         <plugin name="storeframeRustpackPlaceFallback" type="Storeframe\Rustpack\Plugin\PlaceFallback" sortOrder="1000"/>
     </type>
-    <type name="Storeframe\Rustpack\Observer\InjectBundles">
+    <type name="Storeframe\Rustpack\Model\Inject\Injector">
         <arguments>
             <!-- the admin URL model is used for admin pages only; on the storefront it must never be created -->
             <argument name="backendUrl" xsi:type="object">Magento\Backend\Model\UrlInterface\Proxy</argument>
