@@ -9,7 +9,9 @@ use PHPUnit\Framework\TestCase;
  * Every constructor argument the module's di.xml files set on one of the module's own classes names
  * a parameter of that class's constructor, and an object argument (or the class its `\Proxy` stands
  * for) fits the parameter's type. Magento ignores an argument whose name matches no parameter, so a
- * renamed or moved parameter would silently get the default object instead.
+ * renamed or moved parameter would silently get the default object instead. Also: the wiring the
+ * module needs is there (the storefront must never create the admin URL model; starting bin/magento
+ * must create no build collaborators), and every observer and plugin class the XML names exists.
  */
 class DiArgumentsTest extends TestCase
 {
@@ -51,5 +53,53 @@ class DiArgumentsTest extends TestCase
         }
         self::assertNotEmpty($set, 'the module sets constructor arguments');
         self::assertSame([], $stale, 'every di.xml argument names a constructor parameter of its class');
+    }
+
+    public function testRequiredWiringIsSet(): void
+    {
+        $etc = dirname(__DIR__, 3) . '/etc';
+        $wiring = [
+            'frontend/di.xml Storeframe\Rustpack\Model\Inject\Injector $backendUrl'
+                => 'Magento\Backend\Model\UrlInterface\Proxy',
+            'di.xml Storeframe\Rustpack\Console\Command\Build $bundleBuilder'
+                => 'Storeframe\Rustpack\Model\Build\BundleBuilder\Proxy',
+        ];
+        $found = [];
+        foreach ($wiring as $key => $object) {
+            [$file, $class, $name] = explode(' ', $key);
+            $xml = simplexml_load_file($etc . '/' . $file);
+            $nodes = $xml === false ? [] : ($xml->xpath(sprintf(
+                '/config/type[@name="%s"]/arguments/argument[@name="%s"]',
+                $class,
+                substr($name, 1)
+            )) ?: []);
+            $found[$key] = isset($nodes[0]) ? trim((string) $nodes[0]) : null;
+        }
+        self::assertSame($wiring, $found, 'the Proxy arguments the module needs are set where they belong');
+    }
+
+    public function testEveryObserverAndPluginClassExists(): void
+    {
+        $etc = dirname(__DIR__, 3) . '/etc';
+        $named = [];
+        $missing = [];
+        $files = array_merge(
+            glob($etc . '/{,*/}events.xml', GLOB_BRACE) ?: [],
+            glob($etc . '/{,*/}di.xml', GLOB_BRACE) ?: []
+        );
+        foreach ($files as $path) {
+            $xml = simplexml_load_file($path);
+            self::assertNotFalse($xml, basename(dirname($path)) . '/' . basename($path) . ' is readable XML');
+            $classes = [...($xml->xpath('//observer/@instance') ?: []), ...($xml->xpath('//plugin/@type') ?: [])];
+            foreach ($classes as $attribute) {
+                $class = (string) $attribute;
+                $named[] = $class;
+                if (!class_exists($class)) {
+                    $missing[] = substr($path, strlen($etc) + 1) . ' ' . $class;
+                }
+            }
+        }
+        self::assertGreaterThanOrEqual(10, count($named), 'the module names its observers and plugins');
+        self::assertSame([], $missing, 'every observer instance and plugin type is an existing class');
     }
 }
