@@ -126,8 +126,10 @@ No deploy needed. The bundle files stay on disk and do no harm.
 | `bin/` | the helper program for Intel/AMD and ARM, with checksums |
 | `rust/` | its source, tests and build scripts (`rust/README.md`); not part of the installed package |
 | `Plugin/BuildBundles.php`, `Console/Command/Build.php` | start the build after the static content deploy, or by hand |
+| `Model/Build/BundleBuilder.php` | the build: which themes and languages, the helper program, SRI hashes |
 | `Model/SelfCheck.php`, `Model/InUse.php` | every check and setting; which themes and languages are used |
 | `Observer/InjectBundles.php` | adds the bundles to a page |
+| `Model/Inject/Injector.php` | what is added to a page: the bundle list, the safety script, preload links |
 | `view/base/web/js/fallback.js` | the safety script in the browser |
 | `Console/Command/Status.php` | `rustpack:status` |
 
