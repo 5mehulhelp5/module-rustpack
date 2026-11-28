@@ -38,11 +38,12 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * The areas Plugin/BuildBundles.php builds at a static content deploy: the admin always, the
- * storefront only with its build switch, a theme without RequireJS without bundles, only what is in
- * use (Model/InUse), and what Model/SelfCheck.php and Console/Command/Status.php say about the
- * result. The binary is a test double of Model/Binary that writes what the real one writes; the
- * files are real files in a temporary folder, read and written through Magento's real Filesystem.
+ * The areas Model/Build/BundleBuilder.php builds at a static content deploy (started by
+ * Plugin/BuildBundles.php) or by `rustpack:build`: the admin always, the storefront only with its
+ * build switch, a theme without RequireJS without bundles, only what is in use (Model/InUse), and
+ * what Model/SelfCheck.php and Console/Command/Status.php say about the result. The binary is a test
+ * double of Model/Binary that writes what the real one writes; the files are real files in a
+ * temporary folder, read and written through Magento's real Filesystem.
  */
 class BuildBundlesAreasTest extends TestCase
 {

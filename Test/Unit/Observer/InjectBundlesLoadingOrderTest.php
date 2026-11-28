@@ -36,9 +36,9 @@ use Storeframe\Rustpack\Model\StorefrontPage;
 use Storeframe\Rustpack\Observer\InjectBundles;
 
 /**
- * The loading order in Observer/InjectBundles.php: where the preload links go and what the page is
- * told, with the switch rustpack/admin/paint_first off and on, and the prerender mark of the switch
- * rustpack/admin/prerender.
+ * The loading order in Model/Inject/Injector.php, through Observer/InjectBundles.php: where the
+ * preload links go and what the page is told, with the switch rustpack/admin/paint_first off and on,
+ * and the prerender mark of the switch rustpack/admin/prerender.
  */
 class InjectBundlesLoadingOrderTest extends TestCase
 {

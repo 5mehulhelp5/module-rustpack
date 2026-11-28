@@ -47,10 +47,11 @@ use Storeframe\Rustpack\Test\Unit\Observer\Fixture\ShopConfig;
 use Storeframe\Rustpack\Test\Unit\Observer\Fixture\ShopSelfCheck;
 
 /**
- * The storefront path, from the injection to the step-back: Observer/InjectBundles.php,
- * Plugin/PlaceFallback.php, Observer/CheckResponse.php, Model/PageState.php, Model/StepBack.php,
- * Model/StorefrontPage.php and the storefront switches of Model/SelfCheck.php. Each request renders
- * the `require.js` block, then the head, then hands the response to the final check.
+ * The storefront path, from the injection to the step-back: Model/Inject/Injector.php through
+ * Observer/InjectBundles.php, Plugin/PlaceFallback.php, Observer/CheckResponse.php,
+ * Model/PageState.php, Model/StepBack.php, Model/StorefrontPage.php and the storefront switches of
+ * Model/SelfCheck.php. Each request renders the `require.js` block, then the head, then hands the
+ * response to the final check.
  * Optional: the cost of one storefront request with a manifest of real size, when
  * RUSTPACK_BENCH_MANIFEST names a manifest.json (testCostWithARealSizeManifest).
  */
