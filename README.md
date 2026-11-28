@@ -1,6 +1,6 @@
 # Rustpack: the fastest Magento admin and storefront that still run RequireJS and Knockout, built in Rust
 
-Module `Storeframe_Rustpack`. The result of 58 measured experiments: what survived is in this module, what did not is in [RESEARCH.md](https://gitlab.com/storeframe/magento/modules/module-rustpack/-/blob/main/RESEARCH.md) in the module repository (not part of the installed package).
+Module `Storeframe_Rustpack`. The result of 58 measured experiments: what survived is in this module, what did not is in [RESEARCH.md](https://github.com/Storeframe/module-rustpack/blob/main/RESEARCH.md) in the module repository (not part of the installed package).
 
 Rustpack makes the Magento 2 / Mage-OS admin and storefront load their JavaScript much faster, **without replacing RequireJS, Knockout or the UI components**. Every extension keeps working as it did.
 
@@ -150,3 +150,13 @@ RUSTPACK_PERFORMANCE=1 ../../../vendor/bin/phpunit -c phpunit.xml.dist --group p
 ```
 
 Rules for changes: no theme, extension or page names in the code; never change Magento or extension files; every feature has its own setting; any failure must leave the page loading the normal way.
+
+## Contributing
+
+Issues and pull requests are welcome on [GitHub](https://github.com/Storeframe/module-rustpack). The GitHub repository is a mirror: a pull request is reviewed there, then applied by the maintainers in the main repository with credit to its author, and reaches GitHub with the next release. Pull requests are never merged on GitHub itself.
+
+Please include the Magento or Mage-OS version, the theme, and what `bin/magento rustpack:status` reports. Never post shop URLs, admin paths, keys or customer data in an issue.
+
+## Licence
+
+[Open Software License 3.0](LICENSE.txt) (OSL-3.0), the same licence as Magento itself.
