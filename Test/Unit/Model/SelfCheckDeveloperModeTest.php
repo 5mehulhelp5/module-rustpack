@@ -214,7 +214,11 @@ class SelfCheckDeveloperModeTest extends TestCase
             $request = $check->context(self::CONTEXT);
             $status = $check->context(self::CONTEXT, false);
             self::assertSame(
-                [true, true, ['jquery/jquery.cookie', 'Vendor_Module/js/view', 'text!Vendor_Module/template/item.html']],
+                [
+                    true,
+                    true,
+                    ['jquery/jquery.cookie', 'Vendor_Module/js/view', 'text!Vendor_Module/template/item.html'],
+                ],
                 [$request['ok'] ?? null, $status['ok'] ?? null, $request['core']['modules'] ?? null],
                 $mode . ': nothing changed since the build, the context is ready (page check and status check)'
             );
@@ -426,7 +430,8 @@ class SelfCheckDeveloperModeTest extends TestCase
             $pages = new StorefrontPage($counting, $store, $lock);
             $results = [];
             for ($i = 0; $i < 3; $i++) {
-                $results[] = $pages->get(self::CONTEXT, ['default', 'cms_index_index'])['selected']['core']['id'] ?? null;
+                $page = $pages->get(self::CONTEXT, ['default', 'cms_index_index']);
+                $results[] = $page['selected']['core']['id'] ?? null;
             }
             unlink(self::real($root, 'Vendor_Module/js/view.js'));
             $results[] = $pages->get(self::CONTEXT, ['default'])['selected']['core']['id'] ?? null;
@@ -434,7 +439,11 @@ class SelfCheckDeveloperModeTest extends TestCase
         }
         self::assertSame(
             [
-                State::MODE_DEVELOPER => [4, ['rustpack/core.aaaa', 'rustpack/core.aaaa', 'rustpack/core.aaaa', null], 0],
+                State::MODE_DEVELOPER => [
+                    4,
+                    ['rustpack/core.aaaa', 'rustpack/core.aaaa', 'rustpack/core.aaaa', null],
+                    0,
+                ],
                 State::MODE_PRODUCTION => [
                     1,
                     ['rustpack/core.aaaa', 'rustpack/core.aaaa', 'rustpack/core.aaaa', 'rustpack/core.aaaa'],
@@ -478,6 +487,59 @@ class SelfCheckDeveloperModeTest extends TestCase
                 static fn(string $l): bool => str_starts_with($l, 'settings:') || str_contains($l, self::CONTEXT)
             )),
             'new: rustpack:status outside production says the mode is fine and names the changed file'
+        );
+    }
+
+    public function testVersionFileWrittenOnlyWhenMissingOutsideProduction(): void
+    {
+        $seen = [];
+        foreach ([State::MODE_DEVELOPER, State::MODE_PRODUCTION] as $mode) {
+            foreach (['missing' => null, 'present' => '1700000000'] as $case => $present) {
+                $root = sys_get_temp_dir() . '/rustpack-devmode-test-' . bin2hex(random_bytes(4));
+                $this->roots[] = $root;
+                mkdir($root . '/pub/static', 0777, true);
+                $file = $root . '/pub/static/deployed_version.txt';
+                if ($present !== null) {
+                    file_put_contents($file, $present);
+                }
+                $config = $this->createStub(ScopeConfigInterface::class);
+                $state = $this->createStub(State::class);
+                $state->method('getMode')->willReturn($mode);
+                $drivers = new DriverPool();
+                $filesystem = new Filesystem(
+                    new DirectoryList($root),
+                    new ReadFactory($drivers),
+                    new WriteFactory($drivers)
+                );
+                $storage = new \Magento\Framework\App\View\Deployment\Version\Storage\File(
+                    $filesystem,
+                    DirectoryList::STATIC_VIEW,
+                    'deployed_version.txt'
+                );
+                $check = new SelfCheck(
+                    $config,
+                    $state,
+                    $filesystem,
+                    $storage,
+                    $this->createStub(CacheInterface::class)
+                );
+                $version = $check->ensureDeployedVersion();
+                $seen[$mode . ' ' . $case] = [
+                    $present ?? (ctype_digit($version) && abs((int) $version - time()) < 60 ? 'timestamp' : $version),
+                    is_file($file) ? ((string) file_get_contents($file) === $version) : 'no file',
+                ];
+            }
+        }
+        self::assertSame(
+            [
+                'developer missing' => ['timestamp', true],
+                'developer present' => ['1700000000', true],
+                'production missing' => ['', 'no file'],
+                'production present' => ['1700000000', true],
+            ],
+            $seen,
+            'new: outside production a missing version file is written once (a timestamp), an existing one'
+            . ' is kept; production never writes it'
         );
     }
 }

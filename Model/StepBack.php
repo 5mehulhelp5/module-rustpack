@@ -13,6 +13,8 @@ use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
  * manifest, never a request-specific handle) in the Magento cache, under the deploy version: the
  * next deploy starts clean. While a record exists that page type gets no injection.
  * Only fixed words are stored (ResponseCheck::REASONS), no text from a page.
+ * Outside production mode the deploy version stays the same, so `rustpack:build` clears the records
+ * of a context it builds again.
  */
 class StepBack implements ResetAfterRequestInterface
 {
@@ -93,6 +95,35 @@ class StepBack implements ResetAfterRequestInterface
             $this->lockManager->unlock(self::LOCK_NAME);
         }
         return true;
+    }
+
+    /**
+     * Removes the records of one context (every store view and page type) for the current deploy version.
+     *
+     * @param string $context
+     * @return void
+     */
+    public function clear(string $context): void
+    {
+        $cacheKey = $this->cacheKey();
+        if ($cacheKey === null || !$this->lockManager->lock(self::LOCK_NAME, self::LOCK_TIMEOUT)) {
+            return;
+        }
+        try {
+            unset($this->memo[$cacheKey]);
+            $records = $this->records();
+            $left = array_filter(
+                $records,
+                static fn(string $id): bool => (explode('|', $id, 3)[1] ?? '') !== $context,
+                ARRAY_FILTER_USE_KEY
+            );
+            if (count($left) !== count($records)) {
+                $this->cache->save((string) json_encode($left), $cacheKey, [], self::CACHE_LIFETIME);
+                $this->memo[$cacheKey] = $left;
+            }
+        } finally {
+            $this->lockManager->unlock(self::LOCK_NAME);
+        }
     }
 
     /**

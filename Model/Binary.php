@@ -121,6 +121,8 @@ class Binary
      * $previous: the previous release's pub/static, whose bundle files the build carries forward.
      * $switches: the behaviour feature switches (`name=1,name=0`), handed to the binary as
      * RUSTPACK_SWITCHES on top of this process's environment; null hands the environment as it is.
+     * $devSymlinks: outside production mode, `--dev-symlinks`: the binary follows links in pub/static
+     * into module, theme and library `web` folders only, and lists each bundle's source files.
      *
      * @param string $root
      * @param string $area
@@ -129,6 +131,7 @@ class Binary
      * @param int $threads
      * @param string|null $previous
      * @param string|null $switches
+     * @param bool $devSymlinks
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
     public function build(
@@ -138,9 +141,13 @@ class Binary
         array $locales,
         int $threads,
         ?string $previous = null,
-        ?string $switches = null
+        ?string $switches = null,
+        bool $devSymlinks = false
     ): array {
         $args = ['build', '--root', $root, '--area', $area, '--theme', $theme, '--threads', (string) max(1, $threads)];
+        if ($devSymlinks) {
+            $args[] = '--dev-symlinks';
+        }
         if ($previous !== null) {
             $args[] = '--previous';
             $args[] = $previous;

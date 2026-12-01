@@ -11,11 +11,18 @@ use PHPUnit\Framework\TestCase;
  * for) fits the parameter's type. Magento ignores an argument whose name matches no parameter, so a
  * renamed or moved parameter would silently get the default object instead. Also: the wiring the
  * module needs is there (the storefront must never create the admin URL model; starting bin/magento
- * must create no build collaborators), and every observer and plugin class the XML names exists.
+ * must create no build collaborators; a production build never creates the developer-mode publisher;
+ * that publisher links source files as Magento's developer mode does), and every observer and plugin
+ * class the XML names exists.
  */
 class DiArgumentsTest extends TestCase
 {
     private const OWN = 'Storeframe\\Rustpack\\';
+
+    /** Virtual types of Magento's app/etc/di.xml the module names, with the class each one is. */
+    private const MAGENTO_VIRTUAL_TYPES = [
+        'developerPublisher' => 'Magento\\Framework\\App\\View\\Asset\\Publisher',
+    ];
 
     public function testEveryArgumentNamesAConstructorParameter(): void
     {
@@ -45,6 +52,7 @@ class DiArgumentsTest extends TestCase
                     }
                     $xsiType = (string) $argument->attributes('http://www.w3.org/2001/XMLSchema-instance')['type'];
                     $object = preg_replace('/\\\\Proxy$/', '', trim((string) $argument));
+                    $object = self::MAGENTO_VIRTUAL_TYPES[$object] ?? $object;
                     if ($xsiType === 'object' && !is_a((string) $object, $params[$name], true)) {
                         $stale[] = $file . ' ' . $class . ' $' . $name . ': ' . $object . ' is no ' . $params[$name];
                     }
@@ -63,6 +71,9 @@ class DiArgumentsTest extends TestCase
                 => 'Magento\Backend\Model\UrlInterface\Proxy',
             'di.xml Storeframe\Rustpack\Console\Command\Build $bundleBuilder'
                 => 'Storeframe\Rustpack\Model\Build\BundleBuilder\Proxy',
+            'di.xml Storeframe\Rustpack\Model\Build\BundleBuilder $sourcePublisher'
+                => 'Storeframe\Rustpack\Model\Build\SourcePublisher\Proxy',
+            'di.xml Storeframe\Rustpack\Model\Build\SourcePublisher $publisher' => 'developerPublisher',
         ];
         $found = [];
         foreach ($wiring as $key => $object) {

@@ -64,6 +64,9 @@ class SelfCheck
     /** Outside production mode: a source file of a bundle (or a RequireJS file) changed after the build. */
     public const REASON_CHANGED = 'changed since rustpack:build: ';
 
+    /** The version file below pub/static. */
+    public const VERSION_FILE = 'deployed_version.txt';
+
     /** Written at deploy next to a storefront manifest that passed the full check. */
     public const STAMP_FILE = 'verified.json';
 
@@ -262,8 +265,10 @@ class SelfCheck
     }
 
     /**
-     * True outside production mode (developer or default mode). Then a context is checked against
-     * its source files on every request and never cached; an unreadable mode counts as production.
+     * True outside production mode (developer or default mode).
+     *
+     * Then a context is checked against its source files on every request and never cached; an
+     * unreadable mode counts as production.
      *
      * @return bool
      */
@@ -274,6 +279,27 @@ class SelfCheck
         } catch (\Throwable) {
             return false;
         }
+    }
+
+    /**
+     * Outside production mode, writes pub/static/deployed_version.txt when it is missing.
+     *
+     * The file holds a timestamp; an existing file is never changed. Returns the deploy version, an
+     * empty string when there is none.
+     *
+     * @return string
+     */
+    public function ensureDeployedVersion(): string
+    {
+        $version = $this->deployedVersion();
+        if ($version !== '' || !$this->developerMode()) {
+            return $version;
+        }
+        $static = $this->filesystem->getDirectoryWrite(DirectoryList::STATIC_VIEW);
+        if (!$static->isExist(self::VERSION_FILE)) {
+            $static->writeFile(self::VERSION_FILE, (string) time());
+        }
+        return $this->deployedVersion();
     }
 
     /**
@@ -451,8 +477,9 @@ class SelfCheck
     }
 
     /**
-     * Outside production mode: the first source file of a bundle that changed since the build, as its
-     * path below the context folder; null when none did. A file changed when it is missing, when its
+     * Outside production mode: the first source file of a bundle that changed since the build.
+     *
+     * Its path below the context folder; null when none did. A file changed when it is missing, when its
      * size or modification time differ from the manifest, or when it was modified in the same second
      * as the manifest or later (an edit of the same size in the build's own second). Stat only: the
      * path in pub/static is a link to the source, and stat follows it.
@@ -494,7 +521,7 @@ class SelfCheck
      * @param array<string,mixed> $manifest
      * @return bool
      */
-    private static function hasSources(array $manifest): bool
+    private function hasSources(array $manifest): bool
     {
         $entries = [$manifest['core'] ?? null, ...array_values((array) ($manifest['handles'] ?? []))];
         foreach ($entries as $entry) {
@@ -585,7 +612,7 @@ class SelfCheck
         }
         $rjsPath = $static->getAbsolutePath($context . '/' . $rjs['file']);
         if ($dev) {
-            if (!self::hasSources($m)) {
+            if (!$this->hasSources($m)) {
                 return $fail(self::REASON_NOT_DEV_BUILT);
             }
             // Magento rewrites the RequireJS configuration on every page in developer mode: compare content

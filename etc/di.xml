@@ -16,6 +16,16 @@
             <argument name="bundleBuilder" xsi:type="object">Storeframe\Rustpack\Model\Build\BundleBuilder\Proxy</argument>
         </arguments>
     </type>
+    <type name="Storeframe\Rustpack\Model\Build\BundleBuilder">
+        <arguments>
+            <argument name="sourcePublisher" xsi:type="object">Storeframe\Rustpack\Model\Build\SourcePublisher\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustpack\Model\Build\SourcePublisher">
+        <arguments>
+            <argument name="publisher" xsi:type="object">developerPublisher</argument>
+        </arguments>
+    </type>
     <type name="Storeframe\Rustpack\Console\Command\Status">
         <arguments>
             <argument name="selfCheck" xsi:type="object">Storeframe\Rustpack\Model\SelfCheck\Proxy</argument>
