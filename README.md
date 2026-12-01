@@ -59,7 +59,7 @@ On a light admin with few extensions there is nothing to gain: the stock loading
 - **Extensions keep their changes.** A script that an extension changes through a RequireJS "mixin" is never put in a bundle.
 - **It steps back by itself** when another extension moves or rewrites its output, per page type, until the next deploy or cache flush. The code names no theme or extension; see "Extensions that move scripts" below for the fix.
 - **No Magento or extension file is changed.** Only plugins, observers, layout and settings.
-- **Follows Magento's mode.** In production mode the deploy builds the bundles. In developer and default mode nothing happens until you run `bin/magento rustpack:build`, and an edited script is never hidden behind an old bundle (see "Production mode and developer mode").
+- **Follows Magento's mode.** In production mode the deploy builds the bundles. In developer and default mode nothing happens until you run `bin/magento rustpack:build`, and an edited script is never hidden behind an old bundle (see "Developer mode").
 
 ## Requirements
 
@@ -79,50 +79,27 @@ bin/magento rustpack:status     # is it working, and if not, why
 
 `rustpack:status` exits with 1 when the admin result is NOT READY (for example with JS bundling on) and with 0 otherwise, also while switched off. `rustpack:build` always exits with 0, so it never fails a deploy.
 
-The deploy builds bundles only for the themes and languages that are used, which takes seconds. If your deploy prepares the static files with another tool than `setup:static-content:deploy`, run `bin/magento rustpack:build` after that step.
+The deploy builds bundles only for the themes and languages that are used, which takes seconds.
 
-### Production mode and developer mode
+### When the bundles are built
 
-Rustpack detects Magento's mode by itself; there is no setting for it. It is built for production mode. Developer and default mode are supported so the bundles can be tried and checked locally, with the caveats below.
+| You run | Rustpack |
+|---|---|
+| `bin/magento setup:static-content:deploy` (every production deploy) | Builds the bundles automatically right after it. Nothing else to run. |
+| No static content deploy (developer mode, or another tool prepares `pub/static`) | Run `bin/magento rustpack:build` yourself. |
 
-| | Production mode | Developer and default mode |
-|---|---|---|
-| Who builds the bundles | The deploy (`setup:static-content:deploy`), automatically | You: `bin/magento rustpack:build` |
-| Check on each page | Once per deploy, then cached | Every request: each file the build looked at is checked for changes |
-| After a script or template edit | Not possible without a new deploy | That page loads single files until the next `rustpack:build` |
-| Full page cache on | Bundles on every page | Pages the cache may store get no bundles |
-| Speed gain | The full gain (see "What it changes") | Smaller: the per-request check adds time, most on slow file systems |
+If the shop uses compiled code (`generated/metadata` present, always in production mode), `setup:di:compile` must run before the build. A normal production deploy already does that.
 
-**Why production mode is where the speed shows:**
+Rustpack detects Magento's mode by itself and is made for production mode, where the full speed gain shows: the bundles are checked once per deploy and the browser caches them until the next one.
 
-1. The bundles are built and verified once at deploy; a page request only reads a cached result and never checks source files.
-2. Static files are signed (`deployed_version.txt` in the URL), so the browser keeps the bundles in its cache until the next deploy.
-3. Static files are real files in `pub/static`, served directly by the web server; in developer mode Magento creates and links them on demand.
-4. Pages stored by the full page cache carry the bundles too, so cached storefront pages get the gain.
-5. Minified files are used when JS minification is on, which is usual in production.
+### Developer mode
 
-**Order of commands.** Shops that run compiled dependency injection (`generated/metadata` present, always the case in production mode) need `setup:di:compile` before `rustpack:build` after the module is installed or updated:
+Supported, so you can try the bundles locally. Caveats:
 
-```
-bin/magento setup:di:compile    # only when generated/metadata is present; production deploys already do this
-bin/magento rustpack:build
-```
-
-A production deploy runs these in the right order by itself. In developer mode without compiled dependency injection, `rustpack:build` is enough.
-
-**Developer and default mode in detail:**
-
-```
-bin/magento rustpack:build      # after pulling changes, or whenever you want the bundles to catch up
-bin/magento rustpack:status     # READY, or which file changed since the build
-```
-
-- Static file signing must be on (`dev/static/sign`), JS bundling and JS merging off, as in production. The build writes `pub/static/deployed_version.txt` when it is missing and never changes an existing one.
-- The build links the JavaScript and HTML template files of the themes and languages in use into `pub/static`, as Magento's developer mode does when a browser asks for them, and bundles them. Only files inside a module, theme or library `web` folder are ever bundled.
-- Every page checks the files the build looked at (size and modification time, listed in `rustpack/dev-sources.json`), once per request. After you edit or delete a bundled script or template, edit a script the build left out of the bundles, or change a RequireJS configuration (a new mixin, for example), the page loads single files again, so you always see your change, until the next `rustpack:build`, which rebuilds only what is out of date. A new file loads on its own until then. `rustpack:status` names the changed file.
-- The check costs time on every request: about 1,100 file checks for a heavy admin theme, which took about 15 ms on a local Linux disk and 75–100 ms on a shared folder of a local virtual machine in our tests. Expect admin pages up to about 0.2 s slower on the server there than without bundles.
-- With the full page cache on (`full_page`, built-in or Varnish), pages the cache may store get no bundles, because a stored page would keep its bundle links after you edit a script. Pages it never stores (checkout, customer account, admin) keep them. `rustpack:status` warns about this; turn the page cache off while editing JS.
-- CSS, LESS and grunt are not touched.
+- After you edit a script, template or RequireJS configuration, that page loads single files (so you see your change) until you run `rustpack:build` again. `rustpack:status` names the changed file.
+- Every request checks the files the build looked at, so admin pages can be up to about 0.2 s slower, mostly on slow shared folders of a local virtual machine.
+- With the full page cache on, storefront pages it may store get no bundles. Turn the cache off while editing JavaScript; `rustpack:status` warns about it.
+- Static file signing must be on and JS bundling and merging off, as in production. CSS, LESS and grunt are not touched.
 
 ### Extensions that move scripts ("defer JavaScript")
 
