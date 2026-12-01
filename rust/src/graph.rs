@@ -268,6 +268,32 @@ impl Graph {
         Some(sha)
     }
 
+    /// Every deployed file whose status this graph worked out, sorted, each once: the file of an id
+    /// that may be bundled (a JS file or a `text!` template), and the JS file of an id kept out of
+    /// bundles that has one in the folder (its shape, its size or a behaviour feature's proof read
+    /// it), when the file may be bundled by where it really is (`inside`). An id kept out because
+    /// its real path is outside the folder adds nothing, nor does a missing id or a plugin resource
+    /// with no template. Read from the memo of `status`: every id a scan, a closure or a behaviour
+    /// feature asked about.
+    pub fn examined_files(&self) -> Vec<String> {
+        let Some(m) = self.memo() else { return Vec::new() };
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        for (id, st) in &m.status {
+            match st {
+                Status::Bundle(f) => {
+                    out.insert(f.clone());
+                }
+                Status::Excluded(Exclusion::Outside | Exclusion::Plugin | Exclusion::Url | Exclusion::JsBundle) | Status::Missing => {}
+                Status::Excluded(_) => {
+                    if let Some(f) = self.resolver.file_of(id).filter(|f| self.files.contains_key(f) && self.inside(f)) {
+                        out.insert(f);
+                    }
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
+
     /// The analysis of a file below the folder.
     pub fn info(&self, file: &str) -> Option<&JsInfo> {
         self.files.get(file)

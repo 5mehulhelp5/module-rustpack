@@ -328,24 +328,31 @@ fn a_linked_name_that_is_no_longer_the_earlier_file_is_read_and_checked() {
 }
 
 /// A developer-mode build of a module id with a dot (a library linked from `lib/web`), a regular
-/// file of the folder and a `text!` template linked from `lib/web`, into `out` with `cache`.
+/// file of the folder in two handles and a `text!` template linked from `lib/web`, into `out` with
+/// `cache`. With links followed, the graph is first asked about `Mod/js/other` (a file kept out of
+/// the bundles: not a single define) and `Mod/js/evil` (a link outside the allowed sources), as a
+/// page's closure would.
 #[cfg(unix)]
 fn dev_build(root: &Path, dir: &Path, follow: bool, out: &Path, cache: &Seen) -> Manifest {
     let mut gr = Graph::load(dir, 1).unwrap();
     if follow {
         gr.follow_dev_links(root);
+        assert_eq!(gr.status("Mod/js/other"), crate::graph::Status::Excluded(crate::graph::Exclusion::NotSingleDefine));
+        assert_eq!(gr.status("Mod/js/evil"), crate::graph::Status::Excluded(crate::graph::Exclusion::Outside));
     }
+    let plain = BTreeMap::from([("Mod/js/plain".to_string(), "Mod/js/plain.js".to_string())]);
     let b = Build {
         graph: &gr,
         area: "frontend".into(),
         theme: "V/t".into(),
         locale: "en_US".into(),
         deployed_version: "1".into(),
-        core: BTreeMap::from([
-            ("jquery/jquery.cookie".to_string(), "jquery/jquery.cookie.js".to_string()),
-            ("Mod/js/plain".to_string(), "Mod/js/plain.js".to_string()),
+        core: BTreeMap::from([("jquery/jquery.cookie".to_string(), "jquery/jquery.cookie.js".to_string())]),
+        handles: BTreeMap::from([
+            ("page_x".to_string(), BTreeMap::from([("text!Mod/template/t.html".to_string(), "Mod/template/t.html".to_string())])),
+            ("page_y".to_string(), plain.clone()),
+            ("page_z".to_string(), plain),
         ]),
-        handles: BTreeMap::from([("page_x".to_string(), BTreeMap::from([("text!Mod/template/t.html".to_string(), "Mod/template/t.html".to_string())]))]),
         out_dir: out.to_path_buf(),
         previous: None,
         features: Features::default(),
@@ -362,58 +369,65 @@ fn dev_links(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
     let (root, dir) = dev_shop(name);
     link(&dir, "jquery/jquery.cookie.js", root.join("lib/web/jquery/jquery.cookie.js"));
     link(&dir, "Mod/template/t.html", "../../../../../../../../lib/web/mage/t.html");
+    link(&dir, "Mod/js/evil.js", root.join("app/etc/evil.js"));
+    std::fs::write(dir.join("Mod/js/other.js"), "var notAModule = 1;").unwrap();
     (root, dir)
 }
 
-/// The entry `sources` should list for deployed file `path` of `dir`.
+/// The entry `dev-sources.json` should list for deployed file `path` of `dir`.
 #[cfg(unix)]
-fn source_of(dir: &Path, path: &str) -> Source {
+fn source_of(dir: &Path, path: &str) -> DevSource {
     use std::os::unix::fs::MetadataExt as _;
-    let p = dir.join(path);
-    let md = std::fs::metadata(&p).unwrap();
-    Source {
-        path: path.to_string(),
-        real: std::fs::canonicalize(&p).unwrap().to_string_lossy().into_owned(),
-        size: md.len(),
-        mtime: md.mtime(),
-        sha256: sha256_hex(&std::fs::read(&p).unwrap()),
-    }
+    let md = std::fs::metadata(dir.join(path)).unwrap();
+    DevSource { path: path.to_string(), size: md.len(), mtime: md.mtime() }
 }
 
 #[cfg(unix)]
 #[test]
-fn sources_present_with_flag() {
+fn dev_sources_present_with_flag() {
     let (root, dir) = dev_links("srcon");
     let cache = Seen::default();
     let m = dev_build(&root, &dir, true, &root.join("out1"), &cache);
-    assert_eq!(m.core.modules, vec!["Mod/js/plain", "jquery/jquery.cookie"]);
-    assert_eq!(m.core.sources, vec![source_of(&dir, "Mod/js/plain.js"), source_of(&dir, "jquery/jquery.cookie.js")]);
-    assert!(m.core.sources[1].real.ends_with("/lib/web/jquery/jquery.cookie.js"), "the canonical source, not the link");
-    assert_eq!(m.handles["page_x"].sources, vec![source_of(&dir, "Mod/template/t.html")]);
-    assert!(m.handles["page_x"].sources[0].real.ends_with("/lib/web/mage/t.html"));
-    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("out1/rustpack/manifest.json")).unwrap()).unwrap();
-    assert_eq!(json["core"]["sources"][1]["path"], "jquery/jquery.cookie.js");
-    assert_eq!(json["handles"]["page_x"]["sources"][0]["path"], "Mod/template/t.html");
-    // a second folder of the same run reuses the bundle text (and links its files): its own
-    // manifest still lists the sources
+    assert_eq!(m.core.modules, vec!["jquery/jquery.cookie"]);
+    let read = |out: &str| -> DevSources { serde_json::from_slice(&std::fs::read(root.join(out).join("rustpack").join(DEV_SOURCES_FILE)).unwrap()).unwrap() };
+    let list = read("out1");
+    assert_eq!(
+        list,
+        DevSources {
+            format: 1,
+            files: vec![
+                source_of(&dir, "Mod/js/other.js"),
+                source_of(&dir, "Mod/js/plain.js"),
+                source_of(&dir, "Mod/template/t.html"),
+                source_of(&dir, "jquery/jquery.cookie.js"),
+            ],
+        },
+        "sorted, each file once (plain.js is in two bundles), the examined file kept out included, the link outside left out"
+    );
+    assert_eq!(list.files[3].size, "define(['jquery'],function(){});".len() as u64, "the stat of the link's target");
+    let manifest = std::fs::read_to_string(root.join("out1/rustpack/manifest.json")).unwrap();
+    assert!(!manifest.contains("\"sources\""), "the manifest lists no source files");
+    // a second folder of the same run reuses the bundle text (and links its files): it gets its own list
     let again = dev_build(&root, &dir, true, &root.join("out2"), &cache);
     assert_eq!(again.core.sha256, m.core.sha256);
-    assert_eq!(again.core.sources, m.core.sources);
-    assert_eq!(again.handles["page_x"].sources, m.handles["page_x"].sources);
+    assert_eq!(read("out2"), list);
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[cfg(unix)]
 #[test]
-fn sources_absent_without_flag() {
+fn dev_sources_absent_without_flag() {
     use crate::graph::tests::dev_shop;
     let (root, dir) = dev_shop("srcoff");
     std::fs::create_dir_all(dir.join("jquery")).unwrap();
     std::fs::write(dir.join("jquery/jquery.cookie.js"), "define(['jquery'],function(){});").unwrap();
     std::fs::create_dir_all(dir.join("Mod/template")).unwrap();
     std::fs::write(dir.join("Mod/template/t.html"), "<b/>").unwrap();
-    let m = dev_build(&root, &dir, false, &root.join("out"), &Seen::default());
-    assert!(m.core.sources.is_empty() && m.handles["page_x"].sources.is_empty());
+    dev_build(&root, &dir, false, &root.join("out"), &Seen::default());
+    let mut names: Vec<String> =
+        std::fs::read_dir(root.join("out/rustpack")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    assert!(!names.iter().any(|n| n == DEV_SOURCES_FILE), "no dev-sources.json without the flag: {names:?}");
     let text = std::fs::read_to_string(root.join("out/rustpack/manifest.json")).unwrap();
     assert!(!text.contains("\"sources\""), "no sources key without the flag");
     let _ = std::fs::remove_dir_all(root);
@@ -421,9 +435,14 @@ fn sources_absent_without_flag() {
 
 #[test]
 fn old_manifest_parses() {
+    // 0.9.1 (no sources) and 0.10.0 (developer mode: `sources` per bundle, no longer read)
     let old = r#"{"format":1,"binary_version":"0.9.1","area":"frontend","theme":"V/t","locale":"en_US","deployed_version":"1",
 "requirejs":{"file":"requirejs/require.js","sha256":"00"},"inputs":[],
 "core":{"file":"core.0.js","min_file":"core.0.min.js","sha256":"00","bytes":1,"modules":["a"]},"handles":{}}"#;
     let m: Manifest = serde_json::from_str(old).unwrap();
-    assert_eq!(m.core.sources, Vec::new());
+    assert_eq!(m.core.modules, vec!["a"]);
+    let dev = old.replace(r#""modules":["a"]}"#, r#""modules":["a"],"sources":[{"path":"a.js","real":"/x/a.js","size":1,"mtime":1,"sha256":"00"}]}"#);
+    assert!(dev.contains("sources"));
+    let m: Manifest = serde_json::from_str(&dev).unwrap();
+    assert_eq!(m.core.modules, vec!["a"]);
 }

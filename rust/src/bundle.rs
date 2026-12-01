@@ -39,45 +39,53 @@ pub struct BundleEntry {
     pub br_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub br_bytes: Option<usize>,
-    /// Developer mode (`--dev-symlinks`) only: every file the bundle was made from, in module
-    /// order, so that a changed or deleted source can be noticed without hashing. Absent otherwise.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<Source>,
 }
 
-/// One file a developer-mode bundle was made from.
+/// `dev-sources.json`, next to the manifest, written in developer mode (`--dev-symlinks`) only:
+/// every deployed file the build examined for this theme/locale, each once, sorted by path, so
+/// that a changed, deleted or restored file can be noticed without hashing. That is every file a
+/// bundle was made from, and every file kept out of the bundles by what it holds (its shape, its
+/// size, a behaviour feature's proof): restoring such a file must be noticed too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Source {
-    /// The deployed file below the theme/locale folder, as bundled (`.js`, `.min.js` or `.html`).
+pub struct DevSources {
+    pub format: u32,
+    pub files: Vec<DevSource>,
+}
+
+/// One examined file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevSource {
+    /// The deployed file below the theme/locale folder (`.js`, `.min.js` or `.html`).
     pub path: String,
-    /// Its canonical path: the source file a developer-mode link points to.
-    pub real: String,
     pub size: u64,
     /// Modification time, unix seconds.
     pub mtime: i64,
-    /// sha256 of the bytes the bundle was made from.
-    pub sha256: String,
 }
 
-/// The `sources` of a bundle made from `modules` (id → file below the folder). Each file is
-/// looked at (`stat`) before its bytes are read and compared with what the graph read, so the
-/// recorded size and time are never newer than the bundled bytes.
-fn sources(graph: &Graph, modules: &BTreeMap<String, String>) -> Result<Vec<Source>, Error> {
+/// The developer-mode file list's name.
+pub const DEV_SOURCES_FILE: &str = "dev-sources.json";
+
+/// The `dev-sources.json` of `graph`: the files of `bundled` (the bundles' modules) and the files
+/// the graph examined (`Graph::examined_files`). Each file is looked at (`stat`) before its bytes
+/// are read and compared with what the graph read, so the recorded size and time are never newer
+/// than the bytes the build used.
+pub fn dev_sources<'b>(graph: &Graph, bundled: impl IntoIterator<Item = &'b String>) -> Result<DevSources, Error> {
     use std::os::unix::fs::MetadataExt as _;
-    modules
-        .values()
+    let mut all: BTreeSet<String> = graph.examined_files().into_iter().collect();
+    all.extend(bundled.into_iter().cloned());
+    let files = all
+        .into_iter()
         .map(|file| {
-            let p = graph.dir.join(file);
+            let p = graph.dir.join(&file);
             let md = std::fs::metadata(&p).map_err(|e| Error::input(&p, e))?;
-            let real = std::fs::canonicalize(&p).map_err(|e| Error::input(&p, e))?;
             let data = std::fs::read(&p).map_err(|e| Error::input(&p, e))?;
-            let sha = sha256(&data);
-            if graph.content_sha(file) != Some(sha) {
+            if graph.content_sha(&file) != Some(sha256(&data)) {
                 return Err(Error::Check(format!("{file}: a source file changed while building")));
             }
-            Ok(Source { path: file.clone(), real: real.to_string_lossy().into_owned(), size: md.len(), mtime: md.mtime(), sha256: sha256_hex(&data) })
+            Ok(DevSource { path: file, size: md.len(), mtime: md.mtime() })
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(DevSources { format: MANIFEST_FORMAT, files })
 }
 
 impl BundleEntry {
@@ -270,7 +278,6 @@ fn entry(name: &str, c: &Checked) -> BundleEntry {
         paths: BTreeMap::new(),
         br_sha256: None,
         br_bytes: None,
-        sources: Vec::new(),
     }
 }
 
@@ -515,9 +522,6 @@ impl Build<'_> {
         };
         let mut entry = entry(name, &checked);
         entry.paths = url_paths(mods, self.graph.resolver.minify);
-        if self.graph.dev_links() {
-            entry.sources = crate::timing::time(Phase::Hash, || sources(self.graph, mods))?;
-        }
         Ok(Piece { key: key.cloned(), mods, entry, text })
     }
 
@@ -645,6 +649,14 @@ impl Build<'_> {
             };
             let json = serde_json::to_vec(&index).map_err(|e| Error::Check(e.to_string()))?;
             write(&dir.join(INDEX_FILE), &json)?;
+        }
+        if self.graph.dev_links() {
+            let list = crate::timing::time(Phase::Hash, || {
+                let handles = self.handles.values().flat_map(BTreeMap::values);
+                dev_sources(self.graph, self.core.values().chain(handles))
+            })?;
+            let json = serde_json::to_vec(&list).map_err(|e| Error::Check(e.to_string()))?;
+            write(&dir.join(DEV_SOURCES_FILE), &json)?;
         }
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| Error::Check(e.to_string()))?;
         write(&dir.join("manifest.json"), &json)?;

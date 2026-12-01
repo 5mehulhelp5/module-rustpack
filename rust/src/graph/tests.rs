@@ -282,3 +282,38 @@ fn flag_off_link_outside() {
     assert_eq!(g.status("V_M/js/m"), Status::Excluded(Exclusion::Outside));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[cfg(unix)]
+#[test]
+fn examined_files_are_every_reached_file_kept_in_or_out_by_what_it_holds() {
+    let (d, g) = graph("examined");
+    let other = d.with_extension("elsewhere");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("x.min.js"), "define([],function(){});").unwrap();
+    std::os::unix::fs::symlink(other.join("x.min.js"), d.join("Mod/js/linked.min.js")).unwrap();
+    let g = {
+        drop(g);
+        Graph::load(&d, 1).unwrap()
+    };
+    assert!(g.examined_files().is_empty(), "nothing asked yet");
+    g.closure([&"Mod/js/page".to_string(), &"Mod/js/linked".to_string(), &"js/bundle/bundle0".to_string()]);
+    assert_eq!(
+        g.examined_files(),
+        vec![
+            "Mod/js/inother.min.js",
+            "Mod/js/mixdep.min.js",
+            "Mod/js/page.min.js",
+            "Mod/js/real.min.js",
+            "Mod/js/target-mixin.min.js",
+            "Mod/js/target.min.js",
+            "Mod/js/umd.min.js",
+            "jquery.min.js",
+            "jquery/jquery-ui.min.js",
+            "legacy.min.js",
+            "text.min.js",
+        ],
+        "bundled and kept-out files, sorted, each once; not the link outside the folder, the URL, js/bundle, the missing template"
+    );
+    let _ = std::fs::remove_dir_all(d);
+    let _ = std::fs::remove_dir_all(other);
+}

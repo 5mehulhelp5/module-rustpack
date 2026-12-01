@@ -64,8 +64,8 @@ pub enum Command {
         split: Option<PathBuf>,
         /// Developer mode: a deployed file that is a symlink is bundled when its real target is a
         /// regular file with the same extension below a `web/` folder of `<root>/app/code`,
-        /// `<root>/app/design` or `<root>/vendor`, or below `<root>/lib/web`; each bundle's
-        /// manifest entry lists its source files (`sources`)
+        /// `<root>/app/design` or `<root>/vendor`, or below `<root>/lib/web`; `rustpack/dev-sources.json`
+        /// lists every file the build examined, by size and modification time
         #[arg(long)]
         dev_symlinks: bool,
     },

@@ -560,19 +560,36 @@ fn dev_symlinks_lists_sources_and_without_it_the_manifest_has_none() {
     assert!(build(&plain.to_string_lossy(), &[]).status.success());
     let text = std::fs::read_to_string(plain.join(CTX).join("manifest.json")).unwrap();
     assert!(!text.contains("\"sources\""));
+    assert!(!plain.join(CTX).join("dev-sources.json").exists(), "no dev-sources.json without the flag");
     let dev = out_dir("devon");
     let r = build(&dev.to_string_lossy(), &["--dev-symlinks"]);
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     let m = manifest(&dev);
-    let core = modules(&m, &["core"]);
-    let sources = m["core"]["sources"].as_array().unwrap();
-    assert_eq!(sources.len(), core.len(), "one source per bundled module");
-    for s in sources {
+    assert!(!std::fs::read_to_string(dev.join(CTX).join("manifest.json")).unwrap().contains("\"sources\""), "the manifest lists no sources");
+    let list: serde_json::Value = serde_json::from_slice(&std::fs::read(dev.join(CTX).join("dev-sources.json")).unwrap()).unwrap();
+    assert_eq!(list["format"], 1);
+    let files = list["files"].as_array().unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    let mut sorted = paths.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(paths, sorted, "sorted by path, each once");
+    for s in files {
         let path = s["path"].as_str().unwrap();
         let f = Path::new(SHOP).join("pub/static/adminhtml/Vendor/admin/en_US").join(path);
         assert_eq!(s["size"].as_u64().unwrap(), std::fs::metadata(&f).unwrap().len(), "{path}");
-        assert_eq!(s["sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(s.as_object().unwrap().len(), 3, "path, size and mtime only");
     }
+    for id in modules(&m, &["core"]).iter().filter(|id| !id.contains('!')) {
+        assert!(paths.iter().any(|p| p.strip_suffix(".min.js").or_else(|| p.strip_suffix(".js")) == Some(id.as_str())), "{id} listed");
+    }
+    // files the build examined but kept out of every bundle are listed too
+    let mut bundled: Vec<String> = modules(&m, &["core"]);
+    for h in m["handles"].as_object().unwrap().keys() {
+        bundled.extend(modules(&m, &["handles", h.as_str()]));
+    }
+    let out = |p: &&str| !bundled.iter().any(|id| p.strip_suffix(".min.js") == Some(id.as_str()) || p.ends_with(".html"));
+    assert!(paths.iter().filter(|p| out(p)).count() > 0 && paths.contains(&"Vendor_Base/js/legacy.min.js"), "{paths:?}");
     let without: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(m["core"]["sha256"], without["core"]["sha256"], "the same bundle bytes");
     let _ = std::fs::remove_dir_all(plain);
