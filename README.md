@@ -96,7 +96,7 @@ Rustpack detects Magento's mode by itself and is made for production mode, where
 
 Supported, so you can try the bundles locally. Caveats:
 
-- After you edit a script, template or RequireJS configuration, that page loads single files (so you see your change) until you run `rustpack:build` again. `rustpack:status` names the changed file.
+- After you install a module or edit a script, template or RequireJS configuration, that page loads single files (so you see your change) until you run `rustpack:build` again. `rustpack:status` names the changed file.
 - Pages still load far fewer script files, but the server spends extra time per request checking the files the build looked at: up to about 0.2 s per admin page, mostly on slow shared folders of a local virtual machine.
 - With the full page cache on, storefront pages it may store get no bundles. Turn the cache off while editing JavaScript; `rustpack:status` warns about it.
 - Static file signing must be on and JS bundling and merging off, as in production. CSS, LESS and grunt are not touched.
