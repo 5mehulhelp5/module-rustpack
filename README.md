@@ -57,7 +57,7 @@ On a light admin with few extensions there is nothing to gain: the stock loading
 
 - **Any problem means normal loading.** Before adding bundles to a page, the module checks the settings, that the bundles belong to this deploy and that no file was changed. In the browser a small safety script reloads a missing, broken or very late bundle as single files.
 - **Extensions keep their changes.** A script that an extension changes through a RequireJS "mixin" is never put in a bundle.
-- **It steps back by itself** when another extension moves or rewrites its output, per page type, until the next deploy. The code names no theme or extension.
+- **It steps back by itself** when another extension moves or rewrites its output, per page type, until the next deploy or cache flush. The code names no theme or extension; see "Extensions that move scripts" below for the fix.
 - **No Magento or extension file is changed.** Only plugins, observers, layout and settings.
 - **Production mode only.** In developer mode it stays out of the way.
 
@@ -80,6 +80,25 @@ bin/magento rustpack:status     # is it working, and if not, why
 `rustpack:status` exits with 1 when the admin result is NOT READY (also in developer mode or with JS bundling on) and with 0 otherwise, also while switched off. `rustpack:build` always exits with 0, so it never fails a deploy.
 
 The deploy builds bundles only for the themes and languages that are used, which takes seconds. If your deploy prepares the static files with another tool than `setup:static-content:deploy`, run `bin/magento rustpack:build` after that step.
+
+### Extensions that move scripts ("defer JavaScript")
+
+Rustpack adds one script tag (attribute `data-rustpack`) at the top of `<head>`. It must stay there, before RequireJS, so RequireJS knows the bundles before it loads anything. Some speed extensions move inline scripts to the end of the page or copy them. When that happens, `rustpack:status` lists a step-back for that page type, for example:
+
+- `bundles-after-requirejs`: the tag was moved below RequireJS.
+- `marker-duplicated`: the tag was copied, so it is on the page twice.
+
+Pages still work, but that page type gets no bundles until the next deploy or cache flush. The fix is to tell the extension to leave tags with `data-rustpack` where they are. Most such extensions have an ignore list for this.
+
+Example: Swissup Pagespeed (`swissup/module-pagespeed`) with "Defer Non-Critical JavaScript" on. In Stores > Configuration > Swissup > Pagespeed > Deferring Javascript Settings, add `data-rustpack` on its own line in "Ignore" (`pagespeed/js/defer_ignore`). Keep any lines already there: `config:set` replaces the whole list.
+
+```
+bin/magento config:show pagespeed/js/defer_ignore      # see the current list first
+bin/magento config:set pagespeed/js/defer_ignore data-rustpack   # only if the list was empty
+bin/magento cache:flush                                 # also clears the recorded step-backs
+```
+
+Then open the affected pages once and check that `rustpack:status` shows `storefront step-backs since this deploy: 0`. Each page should have the `data-rustpack` tag exactly once, in `<head>`, before `requirejs/require.js`.
 
 ## Settings
 
