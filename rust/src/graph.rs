@@ -232,6 +232,11 @@ impl Graph {
         }
     }
 
+    /// True when developer-mode links are followed (`follow_dev_links`).
+    pub fn dev_links(&self) -> bool {
+        self.dev_root.is_some()
+    }
+
     /// Whether the deployed file `file` may go into a bundle by where it really is: its real path
     /// is inside the folder, or, in developer mode, it is a symlink to an allowed source file.
     fn inside(&self, file: &str) -> bool {

@@ -120,13 +120,15 @@ fn remembered_answers_follow_the_feature_flags() {
 /// A Magento root as developer mode leaves it: sources below `lib/web`, a module's `view/<area>/web`
 /// and outside any `web/` folder, and a deployed theme/locale folder whose files are links.
 #[cfg(unix)]
-fn dev_shop(name: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn dev_shop(name: &str) -> (PathBuf, PathBuf) {
     let root = fixture(
         &format!("dev-{name}"),
         &[
             ("pub/static/frontend/V/t/en_US/requirejs-config.js", "require.config({paths:{'text':'mage/requirejs/text'}});"),
             ("pub/static/frontend/V/t/en_US/mage/requirejs/text.js", "define([],function(){});"),
             ("pub/static/frontend/V/t/en_US/Mod/js/plain.js", "define([],function(){});"),
+            ("pub/static/frontend/V/t/en_US/requirejs/require.js", "var requirejs;"),
+            ("lib/web/jquery/jquery.cookie.js", "define(['jquery'],function(){});"),
             ("lib/web/mage/utils/x.js", "define([],function(){});"),
             ("lib/web/mage/t.html", "<b/>"),
             ("lib/web/.hidden.js", "define([],function(){});"),
@@ -144,7 +146,7 @@ fn dev_shop(name: &str) -> (PathBuf, PathBuf) {
 
 /// Links `dir/<rel>` to `target`, creating the parent folders.
 #[cfg(unix)]
-fn link(dir: &Path, rel: &str, target: impl AsRef<Path>) {
+pub(crate) fn link(dir: &Path, rel: &str, target: impl AsRef<Path>) {
     let p = dir.join(rel);
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(target, p).unwrap();

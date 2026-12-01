@@ -39,6 +39,45 @@ pub struct BundleEntry {
     pub br_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub br_bytes: Option<usize>,
+    /// Developer mode (`--dev-symlinks`) only: every file the bundle was made from, in module
+    /// order, so that a changed or deleted source can be noticed without hashing. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<Source>,
+}
+
+/// One file a developer-mode bundle was made from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Source {
+    /// The deployed file below the theme/locale folder, as bundled (`.js`, `.min.js` or `.html`).
+    pub path: String,
+    /// Its canonical path: the source file a developer-mode link points to.
+    pub real: String,
+    pub size: u64,
+    /// Modification time, unix seconds.
+    pub mtime: i64,
+    /// sha256 of the bytes the bundle was made from.
+    pub sha256: String,
+}
+
+/// The `sources` of a bundle made from `modules` (id → file below the folder). Each file is
+/// looked at (`stat`) before its bytes are read and compared with what the graph read, so the
+/// recorded size and time are never newer than the bundled bytes.
+fn sources(graph: &Graph, modules: &BTreeMap<String, String>) -> Result<Vec<Source>, Error> {
+    use std::os::unix::fs::MetadataExt as _;
+    modules
+        .values()
+        .map(|file| {
+            let p = graph.dir.join(file);
+            let md = std::fs::metadata(&p).map_err(|e| Error::input(&p, e))?;
+            let real = std::fs::canonicalize(&p).map_err(|e| Error::input(&p, e))?;
+            let data = std::fs::read(&p).map_err(|e| Error::input(&p, e))?;
+            let sha = sha256(&data);
+            if graph.content_sha(file) != Some(sha) {
+                return Err(Error::Check(format!("{file}: a source file changed while building")));
+            }
+            Ok(Source { path: file.clone(), real: real.to_string_lossy().into_owned(), size: md.len(), mtime: md.mtime(), sha256: sha256_hex(&data) })
+        })
+        .collect()
 }
 
 impl BundleEntry {
@@ -231,6 +270,7 @@ fn entry(name: &str, c: &Checked) -> BundleEntry {
         paths: BTreeMap::new(),
         br_sha256: None,
         br_bytes: None,
+        sources: Vec::new(),
     }
 }
 
@@ -475,6 +515,9 @@ impl Build<'_> {
         };
         let mut entry = entry(name, &checked);
         entry.paths = url_paths(mods, self.graph.resolver.minify);
+        if self.graph.dev_links() {
+            entry.sources = crate::timing::time(Phase::Hash, || sources(self.graph, mods))?;
+        }
         Ok(Piece { key: key.cloned(), mods, entry, text })
     }
 

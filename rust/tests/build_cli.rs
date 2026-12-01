@@ -553,3 +553,28 @@ fn split_writes_a_later_part_and_without_names_the_build_is_unchanged() {
     let _ = std::fs::remove_file(file);
     let _ = std::fs::remove_dir_all(out);
 }
+
+#[test]
+fn dev_symlinks_lists_sources_and_without_it_the_manifest_has_none() {
+    let plain = out_dir("devoff");
+    assert!(build(&plain.to_string_lossy(), &[]).status.success());
+    let text = std::fs::read_to_string(plain.join(CTX).join("manifest.json")).unwrap();
+    assert!(!text.contains("\"sources\""));
+    let dev = out_dir("devon");
+    let r = build(&dev.to_string_lossy(), &["--dev-symlinks"]);
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let m = manifest(&dev);
+    let core = modules(&m, &["core"]);
+    let sources = m["core"]["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), core.len(), "one source per bundled module");
+    for s in sources {
+        let path = s["path"].as_str().unwrap();
+        let f = Path::new(SHOP).join("pub/static/adminhtml/Vendor/admin/en_US").join(path);
+        assert_eq!(s["size"].as_u64().unwrap(), std::fs::metadata(&f).unwrap().len(), "{path}");
+        assert_eq!(s["sha256"].as_str().unwrap().len(), 64);
+    }
+    let without: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(m["core"]["sha256"], without["core"]["sha256"], "the same bundle bytes");
+    let _ = std::fs::remove_dir_all(plain);
+    let _ = std::fs::remove_dir_all(dev);
+}

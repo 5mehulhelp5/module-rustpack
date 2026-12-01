@@ -21,6 +21,7 @@ fn entry(dir: &Path, name: &str, text: &str) -> BundleEntry {
         paths: BTreeMap::new(),
         br_sha256: None,
         br_bytes: None,
+        sources: Vec::new(),
     };
     std::fs::write(dir.join(&e.file), text).unwrap();
     std::fs::write(dir.join(&e.min_file), text).unwrap();
@@ -152,7 +153,7 @@ fn names_outside_one_plain_segment_are_never_carried() {
     std::fs::write(d.join("abs.js"), text).unwrap();
     std::fs::write(prev.join("sub/x.js"), text).unwrap();
     std::fs::write(prev.join(".h.js"), text).unwrap();
-    let mk = |file: String, min_file: String| BundleEntry { file, min_file, sha256: sha.clone(), bytes: text.len(), modules: vec![], br_sha256: None, br_bytes: None, paths: BTreeMap::new() };
+    let mk = |file: String, min_file: String| BundleEntry { file, min_file, sha256: sha.clone(), bytes: text.len(), modules: vec![], br_sha256: None, br_bytes: None, paths: BTreeMap::new(), sources: Vec::new() };
     let abs = d.join("abs.js").to_string_lossy().into_owned();
     let handles = vec![
         ("up", mk("../x.js".into(), "../x.min.js".into())),
