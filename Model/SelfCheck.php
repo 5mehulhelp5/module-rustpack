@@ -16,6 +16,10 @@ use Magento\Store\Model\ScopeInterface;
  * every listed file's sha256 and the served RequireJS file. The manifest part is cached per deploy
  * version and context. Also every switch of the module, admin and storefront. Every switch is on
  * by default (etc/config.xml) and stays as an off-switch.
+ * Outside production mode (developer or default mode) nothing is cached or stamped: a context is
+ * checked on every request against the source files its bundles were built from (`sources` in the
+ * manifest, written by `rustpack:build` in that mode), by size and modification time only, and
+ * against the RequireJS files by content.
  */
 class SelfCheck
 {
@@ -53,6 +57,12 @@ class SelfCheck
     public const REASON_NOT_IN_USE = 'not in use, not built';
 
     public const REASON_NOT_VERIFIED = 'not verified at deploy';
+
+    /** Outside production mode: the manifest lists no source files, so it was not built in this mode. */
+    public const REASON_NOT_DEV_BUILT = 'not built for this mode, run bin/magento rustpack:build';
+
+    /** Outside production mode: a source file of a bundle (or a RequireJS file) changed after the build. */
+    public const REASON_CHANGED = 'changed since rustpack:build: ';
 
     /** Written at deploy next to a storefront manifest that passed the full check. */
     public const STAMP_FILE = 'verified.json';
@@ -252,15 +262,27 @@ class SelfCheck
     }
 
     /**
+     * True outside production mode (developer or default mode). Then a context is checked against
+     * its source files on every request and never cached; an unreadable mode counts as production.
+     *
+     * @return bool
+     */
+    public function developerMode(): bool
+    {
+        try {
+            return $this->appState->getMode() !== State::MODE_PRODUCTION;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Settings rustpack depends on; null when all hold.
      *
      * @return string|null
      */
     public function settingsProblem(): ?string
     {
-        if ($this->appState->getMode() !== State::MODE_PRODUCTION) {
-            return 'not in production mode';
-        }
         if ($this->scopeConfig->isSetFlag('dev/js/enable_js_bundling')) {
             return 'dev/js/enable_js_bundling is on';
         }
@@ -284,9 +306,6 @@ class SelfCheck
      */
     public function storefrontSettingsProblem($store = null): ?string
     {
-        if ($this->appState->getMode() !== State::MODE_PRODUCTION) {
-            return 'not in production mode';
-        }
         if ($this->scopeConfig->isSetFlag('dev/js/enable_js_bundling', ScopeInterface::SCOPE_STORE, $store)) {
             return 'dev/js/enable_js_bundling is on';
         }
@@ -353,13 +372,17 @@ class SelfCheck
     /**
      * The checked manifest of a storefront context as `context()` gives it, without hashing any
      * bundle: it must carry the deploy's stamp, and every listed file must exist. Not cached here
-     * (Model/StorefrontPage caches the small parts a request needs).
+     * (Model/StorefrontPage caches the small parts a request needs). Outside production mode the
+     * check of `context()` for that mode instead (no stamp, no bundle hashed).
      *
      * @param string $context
      * @return array<string, mixed>
      */
     public function verifiedContext(string $context): array
     {
+        if ($this->developerMode()) {
+            return $this->context($context);
+        }
         if (!$this->stamped($context)) {
             $plain = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
                 ->getAbsolutePath($context . '/rustpack');
@@ -394,6 +417,8 @@ class SelfCheck
      * bundle = ['id' => 'rustpack/<file without .js>', 'file' => the name
      * RequireJS requests (.min.js when minify is on), 'modules' => [...], 'paths' => [id => path]],
      * or ['ok' => false, 'reason' => '...'].
+     * Outside production mode never cached: with `$useCache` (a page request) no bundle is hashed,
+     * without it (rustpack:status) every bundle is; the source files and RequireJS files are always checked.
      *
      * @param string $context
      * @param bool $useCache
@@ -402,6 +427,9 @@ class SelfCheck
     public function context(string $context, bool $useCache = true): array
     {
         $version = $this->deployedVersion();
+        if ($this->developerMode()) {
+            return $this->compute($context, $version, !$useCache, true);
+        }
         $key = self::CACHE_PREFIX . hash('sha256', $context . '|' . $version);
         if ($useCache && isset($this->memo[$key])) {
             return $this->memo[$key];
@@ -420,6 +448,61 @@ class SelfCheck
         $this->memo[$key] = $data;
         $this->cache->save((string) json_encode($data), $key, [], self::CACHE_LIFETIME);
         return $data;
+    }
+
+    /**
+     * Outside production mode: the first source file of a bundle that changed since the build, as its
+     * path below the context folder; null when none did. A file changed when it is missing, when its
+     * size or modification time differ from the manifest, or when it was modified in the same second
+     * as the manifest or later (an edit of the same size in the build's own second). Stat only: the
+     * path in pub/static is a link to the source, and stat follows it.
+     *
+     * @param string $context
+     * @param array<string,mixed> $manifest the decoded manifest.json
+     * @return string|null
+     */
+    public function changedSource(string $context, array $manifest): ?string
+    {
+        $static = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW);
+        $base = $static->getAbsolutePath($context);
+        clearstatcache();
+        // phpcs:ignore Generic.PHP.NoSilencedErrors -- a missing manifest is an answer, not an error
+        $built = @filemtime($base . '/rustpack/manifest.json');
+        $entries = [$manifest['core'] ?? null, ...array_values((array) ($manifest['handles'] ?? []))];
+        foreach ($entries as $entry) {
+            foreach (is_array($entry) ? (array) ($entry['sources'] ?? []) : [] as $source) {
+                $path = is_array($source) ? ($source['path'] ?? null) : null;
+                if (!is_string($path) || !preg_match(self::NAME_PATTERN, $path) || str_contains($path, '..')) {
+                    return is_string($path) ? $path : '?';
+                }
+                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a missing file is an answer, not an error
+                $stat = @stat($base . '/' . $path);
+                if (!is_array($stat) || !is_int($source['size'] ?? null) || !is_int($source['mtime'] ?? null)
+                    || $stat['size'] !== $source['size'] || $stat['mtime'] !== $source['mtime']
+                    || $built === false || $stat['mtime'] >= $built
+                ) {
+                    return $path;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether any bundle of a decoded manifest lists its source files.
+     *
+     * @param array<string,mixed> $manifest
+     * @return bool
+     */
+    private static function hasSources(array $manifest): bool
+    {
+        $entries = [$manifest['core'] ?? null, ...array_values((array) ($manifest['handles'] ?? []))];
+        foreach ($entries as $entry) {
+            if (is_array($entry) && !empty($entry['sources'])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -447,14 +530,17 @@ class SelfCheck
     }
 
     /**
-     * Checks the manifest of a context; with `$hash` false no file's sha256 is compared.
+     * Checks the manifest of a context; with `$hash` false no bundle's sha256 is compared. With `$dev`
+     * (outside production mode) the manifest must list its source files and none may have changed, and
+     * the RequireJS files are compared by content whatever `$hash` says.
      *
      * @param string $context
      * @param string $version
      * @param bool $hash
+     * @param bool $dev
      * @return array<string, mixed>
      */
-    private function compute(string $context, string $version, bool $hash = true): array
+    private function compute(string $context, string $version, bool $hash = true, bool $dev = false): array
     {
         $same = fn(string $sha, string $file): bool => !$hash
             || hash_equals($sha, $this->atDeploy ? $this->sha256($file) : (string) hash_file('sha256', $file));
@@ -498,7 +584,28 @@ class SelfCheck
             return $fail('manifest has no requirejs entry');
         }
         $rjsPath = $static->getAbsolutePath($context . '/' . $rjs['file']);
-        if (!is_file($rjsPath) || !$same($rjs['sha256'], $rjsPath)) {
+        if ($dev) {
+            if (!self::hasSources($m)) {
+                return $fail(self::REASON_NOT_DEV_BUILT);
+            }
+            // Magento rewrites the RequireJS configuration on every page in developer mode: compare content
+            foreach ([$rjs, ...array_values((array) ($m['inputs'] ?? []))] as $input) {
+                $file = is_array($input) ? ($input['file'] ?? null) : null;
+                if (!is_string($file) || !is_string($input['sha256'] ?? null)
+                    || !preg_match(self::NAME_PATTERN, $file) || str_contains($file, '..')
+                ) {
+                    return $fail('manifest has a malformed RequireJS entry');
+                }
+                $path = $static->getAbsolutePath($context . '/' . $file);
+                if (!is_file($path) || !hash_equals($input['sha256'], (string) hash_file('sha256', $path))) {
+                    return $fail(self::REASON_CHANGED . $file);
+                }
+            }
+            $changed = $this->changedSource($context, $m);
+            if ($changed !== null) {
+                return $fail(self::REASON_CHANGED . $changed);
+            }
+        } elseif (!is_file($rjsPath) || !$same($rjs['sha256'], $rjsPath)) {
             return $fail('served ' . $rjs['file'] . ' differs from the manifest');
         }
         $entries = ['core' => $m['core'] ?? null];
