@@ -91,6 +91,9 @@ pub struct Graph {
     pub shapes: bool,
     /// Feature `template_pack`: `text!` templates are bundled.
     pub templates: bool,
+    /// The Magento root whose `web/` source folders a deployed link may point into
+    /// (`follow_dev_links`); `None`: a file counts only by its real path inside the folder.
+    dev_root: Option<PathBuf>,
     memo: std::sync::Mutex<Memo>,
 }
 
@@ -215,8 +218,31 @@ impl Graph {
             text_plugin,
             shapes: false,
             templates: false,
+            dev_root: None,
             memo: std::sync::Mutex::default(),
         })
+    }
+
+    /// Developer mode (`--dev-symlinks`): a deployed file that is a symlink into a source `web/`
+    /// folder below the Magento root `root` counts as inside the folder (`allowed_dev_target`).
+    pub fn follow_dev_links(&mut self, root: &Path) {
+        self.dev_root = Some(root.to_path_buf());
+        if let Ok(m) = self.memo.get_mut() {
+            *m = Memo::default();
+        }
+    }
+
+    /// Whether the deployed file `file` may go into a bundle by where it really is: its real path
+    /// is inside the folder, or, in developer mode, it is a symlink to an allowed source file.
+    fn inside(&self, file: &str) -> bool {
+        let link = self.dir.join(file);
+        match std::fs::canonicalize(&link) {
+            Ok(real) if real.starts_with(&self.real_dir) => true,
+            Ok(real) => self.dev_root.as_deref().is_some_and(|root| {
+                std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()) && allowed_dev_target(root, &link, &real)
+            }),
+            Err(_) => false,
+        }
     }
 
     /// Number of JS files read and how many the parser rejected.
@@ -303,9 +329,8 @@ impl Graph {
         if self.bundle_ids.contains(id) {
             return Status::Excluded(Exclusion::BundlesEntry);
         }
-        match std::fs::canonicalize(self.dir.join(&file)) {
-            Ok(real) if real.starts_with(&self.real_dir) => {}
-            _ => return Status::Excluded(Exclusion::Outside),
+        if !self.inside(&file) {
+            return Status::Excluded(Exclusion::Outside);
         }
         match &info.shape {
             Shape::Anonymous { .. } => Status::Bundle(file),
@@ -356,10 +381,7 @@ impl Graph {
         if url.starts_with('/') || url.split('/').any(|s| s.is_empty() || s == "." || s == "..") || !self.html.contains(&url) {
             return None;
         }
-        match std::fs::canonicalize(self.dir.join(&url)) {
-            Ok(real) if real.starts_with(&self.real_dir) => Some(url),
-            _ => None,
-        }
+        self.inside(&url).then_some(url)
     }
 
     /// The `text!` id Magento's template loader requests for a template name written in JS
@@ -429,6 +451,34 @@ impl Graph {
         }
         seen
     }
+}
+
+/// Source folders below the Magento root a developer-mode link may point into when the rest of
+/// the target's path holds a `web` folder: module, theme and package sources.
+const DEV_WEB_PARENTS: [&str; 3] = ["app/code", "app/design", "vendor"];
+
+/// Below the Magento root, a folder whose whole tree is web library sources.
+const DEV_LIB_WEB: &str = "lib/web";
+
+/// Whether `real`, the canonical target of the deployed symlink `link`, may be bundled in
+/// developer mode, where Magento publishes a file as a link to its source. Bundles are public,
+/// so only a web asset qualifies: a regular file with the link's extension, below a `web/` folder
+/// of `<root>/app/code`, `<root>/app/design` or `<root>/vendor`, or anywhere below
+/// `<root>/lib/web` (each folder by its own real path), with no hidden name on the way. A
+/// configuration file, a dotfile, PHP or a link chain that ends anywhere else is refused.
+pub fn allowed_dev_target(root: &Path, link: &Path, real: &Path) -> bool {
+    if !std::fs::symlink_metadata(real).is_ok_and(|m| m.file_type().is_file()) || link.extension() != real.extension() || link.extension().is_none() {
+        return false;
+    }
+    let below = |base: &str| std::fs::canonicalize(root.join(base)).ok().and_then(|b| real.strip_prefix(b).ok().map(Path::to_path_buf));
+    let hidden = |rest: &Path| rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+    if let Some(rest) = below(DEV_LIB_WEB) {
+        return !hidden(&rest);
+    }
+    DEV_WEB_PARENTS.iter().filter_map(|b| below(b)).any(|rest| {
+        let n = rest.components().count();
+        !hidden(&rest) && rest.components().take(n.saturating_sub(1)).any(|c| c.as_os_str() == "web")
+    })
 }
 
 /// The bundleable ids of a closure.

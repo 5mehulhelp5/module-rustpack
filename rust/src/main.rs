@@ -54,7 +54,9 @@ fn run() -> Result<(), Error> {
     }
     match &cli.command {
         None => Err(Error::Usage("a command is required (build, status, coverage)".into())),
-        Some(cli::Command::Build { target, handles, previous, split }) => cmd::build::run(target, handles, previous.as_deref(), split.as_deref(), &mut out),
+        Some(cli::Command::Build { target, handles, previous, split, dev_symlinks }) => {
+            cmd::build::run(target, handles, previous.as_deref(), split.as_deref(), *dev_symlinks, &mut out)
+        }
         Some(cli::Command::Status { target }) => cmd::status::run(target, &mut out),
         Some(cli::Command::Coverage { target, references, mixtargets, screens, bar, all, explain }) => cmd::coverage::run(
             target,

@@ -62,6 +62,12 @@ pub enum Command {
         /// Admin only. No file, or a handle it does not name: the bundle is written as one
         #[arg(long)]
         split: Option<PathBuf>,
+        /// Developer mode: a deployed file that is a symlink is bundled when its real target is a
+        /// regular file with the same extension below a `web/` folder of `<root>/app/code`,
+        /// `<root>/app/design` or `<root>/vendor`, or below `<root>/lib/web`; each bundle's
+        /// manifest entry lists its source files (`sources`)
+        #[arg(long)]
+        dev_symlinks: bool,
     },
     /// Show the manifests and check their files
     Status {

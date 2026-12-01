@@ -49,6 +49,8 @@ pub struct Options<'o> {
     pub handles: &'o [String],
     pub threads: usize,
     pub features: Features,
+    /// Follow developer-mode links into source `web/` folders (`Graph::follow_dev_links`).
+    pub dev_symlinks: bool,
 }
 
 /// Largest library (raw bytes) a handle bundle takes.
@@ -127,6 +129,9 @@ impl Analysis {
             let mut g = Graph::load(&dir, o.threads).map_err(Error::Input)?;
             g.shapes = o.features.shapes;
             g.templates = o.features.template_pack;
+            if o.dev_symlinks {
+                g.follow_dev_links(o.root);
+            }
             graphs.push((l.clone(), dir.clone(), g));
         }
         let (core_roots, handle_scans, missing_templates, xml_errors) = {

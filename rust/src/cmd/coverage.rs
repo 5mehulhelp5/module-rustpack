@@ -158,7 +158,7 @@ pub fn run(t: &Target, rep: &Report<'_>, out: &mut dyn Write) -> Result<(), Erro
     let start = std::time::Instant::now();
     let locales = if t.locales.is_empty() { vec!["en_US".to_string()] } else { t.locales.clone() };
     let features = crate::features::Features::load(&t.root, &t.features)?;
-    let analysis = Analysis::run(&Options { root: &t.root, area: &t.area, theme: &t.theme, locales: &locales[..1], handles: &handles, threads: t.threads, features })?;
+    let analysis = Analysis::run(&Options { root: &t.root, area: &t.area, theme: &t.theme, locales: &locales[..1], handles: &handles, threads: t.threads, features, dev_symlinks: false })?;
     let elapsed = start.elapsed();
     let loc: &LocaleResult = &analysis.locales[0];
     let graph = &loc.graph;

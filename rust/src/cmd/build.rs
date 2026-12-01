@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
-pub fn run(t: &Target, handles: &[String], previous: Option<&Path>, split: Option<&Path>, out: &mut dyn Write) -> Result<(), Error> {
+pub fn run(t: &Target, handles: &[String], previous: Option<&Path>, split: Option<&Path>, dev_symlinks: bool, out: &mut dyn Write) -> Result<(), Error> {
     let start = Instant::now();
     let out_static = match &t.out {
         Some(o) => o.clone(),
@@ -41,6 +41,7 @@ pub fn run(t: &Target, handles: &[String], previous: Option<&Path>, split: Optio
         handles,
         threads: t.threads,
         features,
+        dev_symlinks,
     })?;
     let cache = Seen::default();
     // earlier .br files: the area's other rustpack/ folders of this release (themes built before
