@@ -59,7 +59,7 @@ On a light admin with few extensions there is nothing to gain: the stock loading
 - **Extensions keep their changes.** A script that an extension changes through a RequireJS "mixin" is never put in a bundle.
 - **It steps back by itself** when another extension moves or rewrites its output, per page type, until the next deploy or cache flush. The code names no theme or extension; see "Extensions that move scripts" below for the fix.
 - **No Magento or extension file is changed.** Only plugins, observers, layout and settings.
-- **Production mode only.** In developer mode it stays out of the way.
+- **Follows Magento's mode.** In production mode the deploy builds the bundles. In developer and default mode nothing happens until you run `bin/magento rustpack:build`, and an edited script is never hidden behind an old bundle (see "Developer and default mode").
 
 ## Requirements
 
@@ -71,15 +71,30 @@ On a light admin with few extensions there is nothing to gain: the stock loading
 
 Install the module (`app/code/Storeframe/Rustpack`, or the composer package `storeframe/module-rustpack`), enable it and run a normal deploy. From the next page load on, every feature is on.
 
-It needs production mode, Magento's JS bundling off, JS merging off and static file signing on. If one of those does not hold, pages load the normal way.
+It needs Magento's JS bundling off, JS merging off and static file signing on, in every mode. If one of those does not hold, pages load the normal way.
 
 ```
 bin/magento rustpack:status     # is it working, and if not, why
 ```
 
-`rustpack:status` exits with 1 when the admin result is NOT READY (also in developer mode or with JS bundling on) and with 0 otherwise, also while switched off. `rustpack:build` always exits with 0, so it never fails a deploy.
+`rustpack:status` exits with 1 when the admin result is NOT READY (for example with JS bundling on) and with 0 otherwise, also while switched off. `rustpack:build` always exits with 0, so it never fails a deploy.
 
 The deploy builds bundles only for the themes and languages that are used, which takes seconds. If your deploy prepares the static files with another tool than `setup:static-content:deploy`, run `bin/magento rustpack:build` after that step.
+
+### Developer and default mode
+
+Rustpack follows Magento's mode; there is no setting for it. In developer or default mode it does nothing until you build the bundles yourself:
+
+```
+bin/magento rustpack:build      # after pulling changes, or whenever you want the bundles to catch up
+bin/magento rustpack:status     # READY, or which file changed since the build
+```
+
+- Static file signing must be on (`dev/static/sign`), JS bundling and JS merging off, as in production. The build writes `pub/static/deployed_version.txt` when it is missing and never changes an existing one.
+- The build links the JavaScript and HTML template files of the themes and languages in use into `pub/static`, as Magento's developer mode does when a browser asks for them, and bundles them. Only files inside a module, theme or library `web` folder are ever bundled.
+- Every page checks the files its bundles were built from (size and modification time). After you edit or delete a bundled script or template, or change a RequireJS configuration (a new mixin, for example), the page loads single files again, so you always see your change, until the next `rustpack:build`, which rebuilds only what is out of date. A new file loads on its own until then. `rustpack:status` names the changed file.
+- CSS, LESS and grunt are not touched.
+- Nothing changes in production mode: the deploy builds the bundles as before.
 
 ### Extensions that move scripts ("defer JavaScript")
 
@@ -146,6 +161,7 @@ No deploy needed. The bundle files stay on disk and do no harm.
 | `rust/` | its source, tests and build scripts (`rust/README.md`); not part of the installed package |
 | `Plugin/BuildBundles.php`, `Console/Command/Build.php` | start the build after the static content deploy, or by hand |
 | `Model/Build/BundleBuilder.php` | the build: which themes and languages, the helper program, SRI hashes |
+| `Model/Build/SourcePublisher.php` | developer and default mode: links the source files into `pub/static` before the build |
 | `Model/SelfCheck.php`, `Model/InUse.php` | every check and setting; which themes and languages are used |
 | `Observer/InjectBundles.php` | adds the bundles to a page |
 | `Model/Inject/Injector.php` | what is added to a page: the bundle list, the safety script, preload links |

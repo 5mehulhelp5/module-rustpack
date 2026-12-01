@@ -14,6 +14,8 @@ use Magento\Framework\Lock\LockManagerInterface;
  *  - one entry per page type (the page's handles that have a bundle): core and those bundles only.
  * A missing entry is built by one request at a time (lock); the others get nothing meanwhile and
  * their page loads the normal way.
+ * Outside production mode nothing is cached: every request asks the self-check, which compares the
+ * bundles' source files by size and modification time, so an edit is never hidden behind a bundle.
  */
 class StorefrontPage
 {
@@ -44,6 +46,17 @@ class StorefrontPage
      */
     public function get(string $context, array $handles): ?array
     {
+        if ($this->selfCheck->developerMode()) {
+            $full = $this->selfCheck->verifiedContext($context);
+            if (empty($full['ok'])) {
+                return null;
+            }
+            $keys = array_values(array_intersect(
+                array_map('strval', $handles),
+                array_map('strval', array_keys((array) ($full['handles'] ?? [])))
+            ));
+            return $this->page($full, $keys);
+        }
         $version = $this->selfCheck->deployedVersion();
         if ($version === '') {
             return null;
@@ -89,19 +102,31 @@ class StorefrontPage
             if (empty($full['ok'])) {
                 return null;
             }
-            $selected = ['core' => $full['core']];
-            foreach ($keys as $key) {
-                if (isset($full['handles'][$key])) {
-                    $selected[$key] = $full['handles'][$key];
-                }
-            }
-            $page = ['requirejs' => $full['requirejs'] ?? '', 'fallback' => !empty($full['fallback']),
-                'features' => ['preload' => !empty($full['features']['preload'])], 'selected' => $selected];
+            $page = $this->page($full, $keys);
             $this->write('p|' . $base . '|' . implode(',', $keys), $page);
             return $page;
         } finally {
             $this->lockManager->unlock(self::LOCK_NAME);
         }
+    }
+
+    /**
+     * The page entry of a usable checked manifest: core and the bundles of `$keys`, in that order.
+     *
+     * @param array<string,mixed> $full
+     * @param string[] $keys
+     * @return array<string, mixed>
+     */
+    private function page(array $full, array $keys): array
+    {
+        $selected = ['core' => $full['core']];
+        foreach ($keys as $key) {
+            if (isset($full['handles'][$key])) {
+                $selected[$key] = $full['handles'][$key];
+            }
+        }
+        return ['requirejs' => $full['requirejs'] ?? '', 'fallback' => !empty($full['fallback']),
+            'features' => ['preload' => !empty($full['features']['preload'])], 'selected' => $selected];
     }
 
     /**

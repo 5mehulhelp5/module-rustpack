@@ -13,6 +13,7 @@ use Magento\Framework\App\CacheInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\State;
+use Magento\Framework\App\View\Deployment\Version\Storage\File as VersionFile;
 use Magento\Framework\App\View\Deployment\Version\StorageInterface;
 use Magento\Framework\Component\ComponentRegistrar;
 use Magento\Framework\Filesystem;
@@ -28,6 +29,7 @@ use Storeframe\Rustpack\Console\Command\Build;
 use Storeframe\Rustpack\Console\Command\Status;
 use Storeframe\Rustpack\Model\Binary;
 use Storeframe\Rustpack\Model\Build\BundleBuilder;
+use Storeframe\Rustpack\Model\Build\SourcePublisher;
 use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\InUse;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -73,7 +75,7 @@ class BuildBundlesAreasTest extends TestCase
     private static function remove(string $dir): void
     {
         foreach (glob($dir . '/*') ?: [] as $f) {
-            is_dir($f) ? self::remove($f) : unlink($f);
+            is_dir($f) && !is_link($f) ? self::remove($f) : unlink($f);
         }
         rmdir($dir);
     }
@@ -109,6 +111,8 @@ class BuildBundlesAreasTest extends TestCase
             public int $problemAsked = 0;
             /** @var array[] per build: every argument after the previous release (a deploy hands the switches) */
             public array $more = [];
+            /** @var string[] with --dev-symlinks: the source files each bundle lists, below the context folder */
+            public array $sources = ['Vendor_Base/js/a.js'];
 
             /**
              * @param string $root
@@ -158,12 +162,14 @@ class BuildBundlesAreasTest extends TestCase
             ): array {
                 $this->more[] = $more;
                 $this->builds[] = $area . ' ' . $theme . ' ' . implode(',', $locales);
+                $versionFile = $this->root . '/pub/static/deployed_version.txt';
+                $version = is_file($versionFile) ? trim((string) file_get_contents($versionFile)) : '7';
                 foreach ($locales as $locale) {
                     $dir = $this->root . '/pub/static/' . $area . '/' . $theme . '/' . $locale . '/rustpack';
                     is_dir($dir) || mkdir($dir, 0777, true);
                     if (in_array($theme, $this->noRequireJs, true)) {
                         file_put_contents($dir . '/skip.json', json_encode(
-                            ['format' => 1, 'deployed_version' => '7', 'reason' => 'no-requirejs']
+                            ['format' => 1, 'deployed_version' => $version, 'reason' => 'no-requirejs']
                         ));
                         continue;
                     }
@@ -175,16 +181,30 @@ class BuildBundlesAreasTest extends TestCase
                         continue;
                     }
                     $rjs = dirname($dir) . '/requirejs/require.min.js';
+                    $sources = [];
+                    if (($more[1] ?? false) === true) {
+                        // --dev-symlinks: every bundled source file, as the stat of its path in pub/static
+                        clearstatcache();
+                        foreach ($this->sources as $path) {
+                            $stat = stat(dirname($dir) . '/' . $path);
+                            $sources[] = ['path' => $path, 'real' => (string) realpath(dirname($dir) . '/' . $path),
+                                'size' => $stat['size'], 'mtime' => $stat['mtime'], 'sha256' => ''];
+                        }
+                    }
+                    $core = [
+                        'file' => 'core.aaaa.js',
+                        'min_file' => 'core.aaaa.min.js',
+                        'sha256' => hash('sha256', $js),
+                        'modules' => ['a'],
+                    ];
+                    if ($sources) {
+                        $core['sources'] = $sources;
+                    }
                     file_put_contents($dir . '/manifest.json', json_encode([
                         'format' => 1,
-                        'deployed_version' => '7',
+                        'deployed_version' => $version,
                         'requirejs' => ['file' => 'requirejs/require.min.js', 'sha256' => hash_file('sha256', $rjs)],
-                        'core' => [
-                            'file' => 'core.aaaa.js',
-                            'min_file' => 'core.aaaa.min.js',
-                            'sha256' => hash('sha256', $js),
-                            'modules' => ['a'],
-                        ],
+                        'core' => $core,
                         'handles' => [],
                         'features' => ['preload' => true],
                     ]));
@@ -205,9 +225,10 @@ class BuildBundlesAreasTest extends TestCase
      * theme without RequireJS, and a storefront theme with no RequireJS config file at all.
      *
      * @param array<string, mixed> $config config path (or `path|store id`) => value; 'throw' makes every read fail;
-     *     'mode' the application mode (default production)
+     *     'mode' the application mode (default production); 'version-file' reads the deploy version from
+     *     pub/static/deployed_version.txt (else it is 7)
      * @return array<string, mixed> root, binary, saved (context => saved hashes), log, builder, plugin, selfCheck,
-     *     cache, inUse
+     *     cache, inUse, publisher, stepBack
      */
     private function release(array $config = []): array
     {
@@ -220,6 +241,11 @@ class BuildBundlesAreasTest extends TestCase
             'frontend/Acme/plain/en_US',
             'frontend/Acme/bare/en_US',
         ];
+        // one module source file outside pub/static, as a developer-mode shop has it (older than any build)
+        $source = $root . '/app/code/Vendor/Base/view/base/web/js/a.js';
+        mkdir(dirname($source), 0777, true);
+        file_put_contents($source, 'define("Vendor_Base/js/a",[],function(){});');
+        touch($source, time() - 100);
         foreach ($contexts as $context) {
             $dir = $root . '/pub/static/' . $context;
             mkdir($dir . '/requirejs', 0777, true);
@@ -258,9 +284,12 @@ class BuildBundlesAreasTest extends TestCase
         );
         $state = $this->createStub(State::class);
         $state->method('getMode')->willReturn($config['mode'] ?? State::MODE_PRODUCTION);
+        $filesystem = self::filesystem($root);
         $version = $this->createStub(StorageInterface::class);
         $version->method('load')->willReturn('7');
-        $filesystem = self::filesystem($root);
+        if (!empty($config['version-file'])) {
+            $version = new VersionFile($filesystem, DirectoryList::STATIC_VIEW, 'deployed_version.txt');
+        }
         $selfCheck = new SelfCheck($scope, $state, $filesystem, $version, $cache);
         $binary = $this->binary($root);
         $binary->noRequireJs = ['Acme/plain'];
@@ -336,6 +365,37 @@ class BuildBundlesAreasTest extends TestCase
                 return 'stand-in reason';
             }
         };
+        // outside production: links the source file into every deployed context of the area, as Magento's
+        // developer mode does
+        $publisher = new class($root, $source) extends SourcePublisher {
+            /** @var string[] the areas filled */
+            public array $areas = [];
+
+            /**
+             * @param string $root
+             * @param string $source
+             */
+            public function __construct(private readonly string $root, private readonly string $source)
+            {
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function publish(string $area): array
+            {
+                $this->areas[] = $area;
+                $done = [];
+                foreach (glob($this->root . '/pub/static/' . $area . '/*/*/*', GLOB_ONLYDIR) ?: [] as $dir) {
+                    $link = $dir . '/Vendor_Base/js/a.js';
+                    is_dir(dirname($link)) || mkdir(dirname($link), 0777, true);
+                    is_link($link) || symlink($this->source, $link);
+                    $done[substr($dir, strlen($this->root . '/pub/static/'))] = ['files' => 1, 'failed' => 0];
+                }
+                return $done;
+            }
+        };
+        $stepBack = new StepBack($cache, $selfCheck, $this->lock());
         $builder = new BundleBuilder(
             $binary,
             $filesystem,
@@ -344,7 +404,9 @@ class BuildBundlesAreasTest extends TestCase
             $pool,
             $logger,
             $selfCheck,
-            $inUse
+            $inUse,
+            $publisher,
+            $stepBack
         );
         return [
             'root' => $root,
@@ -356,6 +418,8 @@ class BuildBundlesAreasTest extends TestCase
             'selfCheck' => $selfCheck,
             'cache' => $cache,
             'inUse' => $inUse,
+            'publisher' => $publisher,
+            'stepBack' => $stepBack,
         ];
     }
 
@@ -1163,7 +1227,8 @@ class BuildBundlesAreasTest extends TestCase
 
     public function testStatusExitCodes(): void
     {
-        // 1 only when the admin result is NOT READY, also in developer mode or with JS bundling on
+        // 1 only when the admin result is NOT READY, also with JS bundling on; developer mode built by the
+        // deploy in that mode is ready
         $cases = [
             'ready, switched on' => self::ON + [SelfCheck::XML_ADMIN_ENABLED => 1],
             'ready, switched off' => self::ON,
@@ -1184,7 +1249,7 @@ class BuildBundlesAreasTest extends TestCase
                 'ready, switched on' => [0, 'result: READY, switched ON '],
                 'ready, switched off' => [0, 'result: READY, switched OFF '],
                 'JS bundling on' => [1, 'result: NOT READY '],
-                'developer mode' => [1, 'result: NOT READY '],
+                'developer mode' => [0, 'result: READY, switched ON '],
                 'nothing built' => [1, 'result: NOT READY '],
             ],
             $seen,
@@ -1243,6 +1308,132 @@ class BuildBundlesAreasTest extends TestCase
             ['outer', 'template_guard=1,grid_data_once=0,grid_rows_early=0,pagebuilder_on_open=0'],
             [getenv('RUSTPACK_SWITCHES'), $r['binary']->more[0][0] ?? null],
             'new: a deploy leaves the process environment alone and hands the switches to the build'
+        );
+    }
+
+    public function testDeveloperModeBuild(): void
+    {
+        // outside production rustpack:build fills pub/static, passes --dev-symlinks, stamps nothing
+        $r = $this->release(self::ON + [SelfCheck::XML_ADMIN_ENABLED => 1, 'mode' => State::MODE_DEVELOPER]);
+        $r['builder']->build([], true);
+        $switches = 'template_guard=0,grid_data_once=0,grid_rows_early=0,pagebuilder_on_open=0';
+        self::assertSame(
+            [
+                ['adminhtml', 'frontend'],
+                [
+                    'adminhtml Acme/backend en_US',
+                    'frontend Acme/plain en_US',
+                    'frontend Acme/store en_US,nl_NL',
+                ],
+                [[$switches, true], [$switches, true], [$switches, true]],
+                [],
+                [true, true, true],
+            ],
+            [
+                $r['publisher']->areas,
+                $r['binary']->builds,
+                $r['binary']->more,
+                glob($r['root'] . '/pub/static/frontend/*/*/*/rustpack/' . SelfCheck::STAMP_FILE),
+                array_map(
+                    static fn(string $c): bool => !empty($r['selfCheck']->context($c, false)['ok']),
+                    ['adminhtml/Acme/backend/en_US', 'frontend/Acme/store/en_US', 'frontend/Acme/store/nl_NL']
+                ),
+            ],
+            'new: developer mode: source files put in place per area, the binary follows links, no stamp, ready'
+        );
+        self::assertSame([], self::errors($r), 'new: developer mode: no error');
+
+        // nothing changed: a second rustpack:build runs the binary zero times
+        $r['binary']->builds = [];
+        $r['builder']->build([], true);
+        self::assertSame([], $r['binary']->builds, 'new: developer mode, nothing changed: nothing built');
+
+        // a source file edited: what bundles it is built again, and the step-backs of what is rebuilt are cleared
+        $r['stepBack']->record('frontend/Acme/store/en_US', 'nl', 'default', 'bundles-after-requirejs');
+        $r['stepBack']->record('frontend/Acme/plain/en_US', 'nl', 'default', 'bundles-after-requirejs');
+        touch($r['root'] . '/app/code/Vendor/Base/view/base/web/js/a.js', time() - 50);
+        self::assertSame(
+            'changed since rustpack:build: Vendor_Base/js/a.js',
+            $r['selfCheck']->context('frontend/Acme/store/en_US')['reason'] ?? null,
+            'new: developer mode, a source file edited: not ready, the file named'
+        );
+        $r['builder']->build([], true);
+        self::assertSame(
+            [
+                ['adminhtml Acme/backend en_US', 'frontend Acme/store en_US,nl_NL'],
+                ['nl|frontend/Acme/plain/en_US|default'],
+                true,
+            ],
+            [
+                $r['binary']->builds,
+                array_keys($r['stepBack']->records()),
+                !empty($r['selfCheck']->context('frontend/Acme/store/en_US')['ok']),
+            ],
+            'new: developer mode, a source file edited: rebuilt, its step-backs cleared, ready again'
+        );
+    }
+
+    public function testDeveloperModeAfterAProductionBuild(): void
+    {
+        // a manifest without source files (built in production) is not used and is built again
+        $r = $this->release(self::ON + ['mode' => State::MODE_DEVELOPER]);
+        $r['binary']->sources = [];
+        $r['builder']->build([], true);
+        $r['binary']->sources = ['Vendor_Base/js/a.js'];
+        $r['binary']->builds = [];
+        $r['builder']->build([], true);
+        self::assertSame(
+            ['adminhtml Acme/backend en_US', 'frontend Acme/store en_US,nl_NL'],
+            $r['binary']->builds,
+            'new: developer mode: bundles without sources count as not built'
+        );
+    }
+
+    public function testDeveloperModeVersionFile(): void
+    {
+        // outside production the version file is written when missing, then kept; production never writes it
+        $seen = [];
+        foreach ([State::MODE_DEVELOPER, State::MODE_DEFAULT, State::MODE_PRODUCTION] as $mode) {
+            $r = $this->release(self::ON + ['mode' => $mode, 'version-file' => 1]);
+            $file = $r['root'] . '/pub/static/deployed_version.txt';
+            $r['builder']->build([], true);
+            $written = is_file($file) ? (string) file_get_contents($file) : null;
+            touch($file, time() - 1000);
+            $r['binary']->builds = [];
+            $r['builder']->build([], true);
+            clearstatcache();
+            $seen[$mode] = [
+                $written !== null && ctype_digit($written) && abs((int) $written - time()) < 60,
+                is_file($file) && (string) file_get_contents($file) === $written && filemtime($file) < time() - 900,
+                count($r['binary']->builds),
+            ];
+            if ($mode === State::MODE_PRODUCTION) {
+                $seen[$mode][1] = $written;
+            }
+        }
+        self::assertSame(
+            [
+                State::MODE_DEVELOPER => [true, true, 0],
+                State::MODE_DEFAULT => [true, true, 0],
+                State::MODE_PRODUCTION => [false, null, 3],
+            ],
+            $seen,
+            'new: developer and default mode write a missing version file once and keep it; production does not'
+        );
+    }
+
+    public function testProductionNeverPublishesNorPassesTheFlag(): void
+    {
+        $r = $this->deployedOn();
+        $r['builder']->build([], true);
+        self::assertSame(
+            [[], [1, 1, 1], 2],
+            [
+                $r['publisher']->areas,
+                array_map('count', $r['binary']->more),
+                count(glob($r['root'] . '/pub/static/frontend/*/*/*/rustpack/' . SelfCheck::STAMP_FILE) ?: []),
+            ],
+            'unchanged: production never fills pub/static, never passes --dev-symlinks, stamps the storefront'
         );
     }
 }

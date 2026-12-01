@@ -13,6 +13,7 @@ use Psr\Log\LoggerInterface;
 use Storeframe\Rustpack\Model\Binary;
 use Storeframe\Rustpack\Model\InUse;
 use Storeframe\Rustpack\Model\SelfCheck;
+use Storeframe\Rustpack\Model\StepBack;
 use Symfony\Component\Console\Output\ConsoleOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -30,6 +31,12 @@ use Symfony\Component\Console\Output\OutputInterface;
  * Storefront themes are built the same way, after the admin ones, only while the switch
  * `rustpack/storefront/build` is on (default on). A theme whose pages do not load RequireJS gets
  * no bundles: the binary says so and leaves a marker instead of a manifest.
+ * Outside production mode (developer or default mode) the build first writes
+ * pub/static/deployed_version.txt when it is missing and fills pub/static with the source files of
+ * the themes and languages in use (Model/Build/SourcePublisher), then runs the binary with
+ * `--dev-symlinks`. A theme and language counts as built only while its bundles are ready (none of
+ * their source files changed since), so `rustpack:build` builds again what an edit made out of date,
+ * and clears the storefront step-backs of what it builds. Nothing is stamped in that mode.
  */
 class BundleBuilder
 {
@@ -47,6 +54,8 @@ class BundleBuilder
      * @param LoggerInterface $logger
      * @param SelfCheck $selfCheck
      * @param InUse $inUse
+     * @param SourcePublisher $sourcePublisher
+     * @param StepBack $stepBack
      */
     public function __construct(
         private readonly Binary $binary,
@@ -56,7 +65,9 @@ class BundleBuilder
         private readonly SubresourceIntegrityRepositoryPool $integrityRepositoryPool,
         private readonly LoggerInterface $logger,
         private readonly SelfCheck $selfCheck,
-        private readonly InUse $inUse
+        private readonly InUse $inUse,
+        private readonly SourcePublisher $sourcePublisher,
+        private readonly StepBack $stepBack
     ) {
     }
 
@@ -85,6 +96,13 @@ class BundleBuilder
     private ?OutputInterface $output = null;
 
     /**
+     * True while this build runs outside production mode.
+     *
+     * @var bool
+     */
+    private bool $developer = false;
+
+    /**
      * The build itself. `$options` are those of the static content deploy command (an empty list:
      * everything deployed). With `$onlyMissing` a theme and language that already has the bundles
      * or the marker of this deploy is left alone, so a second start costs nothing. With `$output`
@@ -108,6 +126,7 @@ class BundleBuilder
             $this->onlyMissing = false;
             $this->switches = null;
             $this->output = null;
+            $this->developer = false;
         }
     }
 
@@ -150,6 +169,10 @@ class BundleBuilder
             $this->say('rustpack: ' . $problem . '; nothing built', true);
             return;
         }
+        $this->developer = $this->selfCheck->developerMode();
+        if ($this->developer && !$this->prepareDeveloperMode()) {
+            return;
+        }
         $static = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW);
         $root = $this->filesystem->getDirectoryRead(DirectoryList::ROOT)->getAbsolutePath();
         $root = rtrim($root, '/');
@@ -164,6 +187,9 @@ class BundleBuilder
         $previous = $this->previousStatic($root);
         $this->switches = $this->readSwitches();
         foreach ($areas as $area) {
+            if ($this->developer) {
+                $this->publishSources($area);
+            }
             $this->buildArea(
                 $area,
                 $static->getAbsolutePath($area),
@@ -173,6 +199,53 @@ class BundleBuilder
                 $previous,
                 $options
             );
+        }
+    }
+
+    /**
+     * Outside production mode: the deploy version file, written when missing.
+     *
+     * An existing one is kept. False when there is no version, so nothing can be built.
+     *
+     * @return bool
+     */
+    private function prepareDeveloperMode(): bool
+    {
+        $this->say('rustpack: developer or default mode: source files are linked into pub/static and followed');
+        try {
+            $version = $this->selfCheck->ensureDeployedVersion();
+        } catch (\Throwable $e) {
+            $version = '';
+            $this->say('rustpack: ' . SelfCheck::VERSION_FILE . ' not written: ' . $e->getMessage(), true);
+        }
+        if ($version === '') {
+            $this->say('rustpack: pub/static/' . SelfCheck::VERSION_FILE . ' missing or empty; nothing built', true);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Outside production mode: puts the source files of the area's themes and languages in pub/static.
+     *
+     * Only those in use. A failure leaves pub/static as it was; the build then uses what is there.
+     *
+     * @param string $area
+     * @return void
+     */
+    private function publishSources(string $area): void
+    {
+        try {
+            foreach ($this->sourcePublisher->publish($area) as $context => $done) {
+                $this->say(sprintf(
+                    'rustpack: %s: %d source files in pub/static%s',
+                    $context,
+                    $done['files'],
+                    $done['failed'] ? sprintf(', %d failed (see the log)', $done['failed']) : ''
+                ));
+            }
+        } catch (\Throwable $e) {
+            $this->say('rustpack: ' . $area . ': source files not put in place: ' . $e->getMessage(), true);
         }
     }
 
@@ -378,6 +451,7 @@ class BundleBuilder
      *
      * True when `rustpack/` of this theme and language holds the manifest or the marker of the
      * deploy version that is deployed now. Whether its files are whole is the self-check's job.
+     * Outside production mode: when its bundles are ready, or its theme loads no RequireJS.
      *
      * @param string $context
      * @return bool
@@ -390,6 +464,17 @@ class BundleBuilder
         }
         $dir = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
             ->getAbsolutePath($context . '/rustpack');
+        if ($this->developer) {
+            // the version does not change in this mode: built means ready, or no RequireJS on the theme
+            if (!empty($this->selfCheck->context($context)['ok'])) {
+                return true;
+            }
+            $skip = is_file($dir . '/skip.json')
+                ? json_decode((string) file_get_contents($dir . '/skip.json'), true)
+                : null;
+            return is_array($skip) && (string) ($skip['deployed_version'] ?? '') === $version
+                && ($skip['reason'] ?? null) === SelfCheck::SKIP_NO_REQUIREJS;
+        }
         foreach (['manifest.json', 'skip.json'] as $file) {
             $data = is_file($dir . '/' . $file)
                 ? json_decode((string) file_get_contents($dir . '/' . $file), true)
@@ -448,7 +533,9 @@ class BundleBuilder
         int $threads,
         ?string $previous
     ): void {
-        $r = $this->binary->build($root, $area, $theme, $locales, $threads, $previous, $this->switches);
+        $r = $this->developer
+            ? $this->binary->build($root, $area, $theme, $locales, $threads, $previous, $this->switches, true)
+            : $this->binary->build($root, $area, $theme, $locales, $threads, $previous, $this->switches);
         if ($r['exit'] !== 0) {
             $this->removeOutput($area, $theme, $locales);
             $this->say(sprintf(
@@ -479,6 +566,10 @@ class BundleBuilder
             $r['seconds'],
             $count
         ));
+        if ($this->developer) {
+            $this->afterDeveloperBuild($area, $theme, $locales);
+            return;
+        }
         if ($area === self::STOREFRONT) {
             // the full file check happens here, at deploy, so that no storefront request has to do it
             $verified = 0;
@@ -500,6 +591,38 @@ class BundleBuilder
                 count($locales)
             ));
         }
+    }
+
+    /**
+     * Outside production mode, after a theme was built: clears its storefront step-backs.
+     *
+     * Per language; then says how many are ready (the full check, as `rustpack:status` makes it).
+     *
+     * @param string $area
+     * @param string $theme
+     * @param string[] $locales
+     * @return void
+     */
+    private function afterDeveloperBuild(string $area, string $theme, array $locales): void
+    {
+        $ready = 0;
+        foreach ($locales as $locale) {
+            $context = $area . '/' . $theme . '/' . $locale;
+            try {
+                if ($area === self::STOREFRONT) {
+                    $this->stepBack->clear($context);
+                }
+                $check = $this->selfCheck->context($context, false);
+                if (!empty($check['ok'])) {
+                    $ready++;
+                } elseif (($check['reason'] ?? null) !== SelfCheck::REASON_NO_REQUIREJS) {
+                    $this->say('rustpack: ' . $context . ' not ready: ' . (string) ($check['reason'] ?? '?'), true);
+                }
+            } catch (\Throwable $e) {
+                $this->say('rustpack: ' . $context . ' not checked: ' . $e->getMessage(), true);
+            }
+        }
+        $this->say(sprintf('rustpack: %s/%s %d of %d locale(s) ready', $area, $theme, $ready, count($locales)));
     }
 
     /**

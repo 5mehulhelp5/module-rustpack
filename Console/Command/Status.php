@@ -22,8 +22,10 @@ use Symfony\Component\Console\Output\OutputInterface;
  * page types that stepped back since the deploy.
  * A theme or language the deploy left out because no page is served on it (Model/InUse) is listed
  * as "not in use, not built".
- * Exit code 1 when the admin result is NOT READY (binary or settings problem, for example developer
- * mode or JS bundling on, or no admin theme/locale ready), 0 otherwise, also while switched off.
+ * Exit code 1 when the admin result is NOT READY (binary or settings problem, for example JS bundling
+ * on, or no admin theme/locale ready), 0 otherwise, also while switched off.
+ * Outside production mode a context whose bundles were built before a source file changed names that
+ * file ("changed since rustpack:build: <path>"); `rustpack:build` builds it again.
  */
 class Status extends Command
 {
@@ -67,8 +69,14 @@ class Status extends Command
             . ' (accepted: ' . Binary::ACCEPTED_VERSION . ')');
         $output->writeln('binary check: ' . ($binProblem ?? 'ok'));
         $settings = $this->selfCheck->settingsProblem();
-        $output->writeln('settings: '
-            . ($settings ?? 'ok (production mode, JS bundling off, JS merging off, static signing on)'));
+        $developer = $this->selfCheck->developerMode();
+        $output->writeln('settings: ' . ($settings ?? ($developer
+            ? 'ok (developer or default mode, JS bundling off, JS merging off, static signing on)'
+            : 'ok (production mode, JS bundling off, JS merging off, static signing on)')));
+        if ($developer) {
+            $output->writeln('developer or default mode: bundles are checked against their source files on every'
+                . ' page; after a JS or template change pages load single files until bin/magento rustpack:build');
+        }
         $enabled = $this->selfCheck->isAdminEnabled();
         $output->writeln('admin switch (rustpack/admin/enabled): ' . ($enabled ? 'on' : 'off'));
         $output->writeln('deployed_version.txt: ' . $this->selfCheck->deployedVersion());
@@ -189,7 +197,7 @@ class Status extends Command
                     count($c['core']['modules']),
                     count($c['handles']),
                     empty($c['fallback']) ? '; fallback.js not deployed, pages load the normal way' : '',
-                    $this->selfCheck->stamped($context)
+                    $this->selfCheck->developerMode() || $this->selfCheck->stamped($context)
                         ? ''
                         : '; ' . SelfCheck::REASON_NOT_VERIFIED . ', pages load the normal way'
                 );
