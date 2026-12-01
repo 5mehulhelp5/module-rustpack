@@ -7,6 +7,7 @@ use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Store\Model\StoreManagerInterface;
 use Storeframe\Rustpack\Model\Binary;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\SelfCheck;
 use Storeframe\Rustpack\Model\StepBack;
@@ -25,7 +26,8 @@ use Symfony\Component\Console\Output\OutputInterface;
  * Exit code 1 when the admin result is NOT READY (binary or settings problem, for example JS bundling
  * on, or no admin theme/locale ready), 0 otherwise, also while switched off.
  * Outside production mode a context whose bundles were built before a source file changed names that
- * file ("changed since rustpack:build: <path>"); `rustpack:build` builds it again.
+ * file ("changed since rustpack:build: <path>"); `rustpack:build` builds it again. With the full page
+ * cache on in that mode it warns that cacheable pages get no bundles (Model/DevPageCache).
  */
 class Status extends Command
 {
@@ -36,6 +38,7 @@ class Status extends Command
      * @param ErrorCounter $errorCounter
      * @param StepBack $stepBack
      * @param StoreManagerInterface $storeManager
+     * @param DevPageCache $devPageCache
      */
     public function __construct(
         private readonly SelfCheck $selfCheck,
@@ -43,7 +46,8 @@ class Status extends Command
         private readonly Filesystem $filesystem,
         private readonly ErrorCounter $errorCounter,
         private readonly StepBack $stepBack,
-        private readonly StoreManagerInterface $storeManager
+        private readonly StoreManagerInterface $storeManager,
+        private readonly DevPageCache $devPageCache
     ) {
         parent::__construct();
     }
@@ -76,6 +80,9 @@ class Status extends Command
         if ($developer) {
             $output->writeln('developer or default mode: bundles are checked against their source files on every'
                 . ' page; after a JS or template change pages load single files until bin/magento rustpack:build');
+            if ($this->devPageCache->isOn()) {
+                $output->writeln('warning: ' . DevPageCache::WARNING);
+            }
         }
         $enabled = $this->selfCheck->isAdminEnabled();
         $output->writeln('admin switch (rustpack/admin/enabled): ' . ($enabled ? 'on' : 'off'));

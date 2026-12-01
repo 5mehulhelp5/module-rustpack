@@ -12,6 +12,7 @@ use Magento\Framework\View\Helper\SecureHtmlRenderer;
 use Magento\Framework\View\Page\Config as PageConfig;
 use Magento\RequireJs\Block\Html\Head\Config as RequireJsHeadConfig;
 use Magento\Store\Model\StoreManagerInterface;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\PageState;
 use Storeframe\Rustpack\Model\ResponseCheck;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -48,6 +49,8 @@ use Storeframe\Rustpack\Model\StorefrontPage;
  * address it reads and Observer/GuardPrerender refuses what must not be prepared.
  * A theme or language the deploy built no bundles for (not in use, Model/InUse) is a failed check
  * like any other: nothing is added.
+ * Outside production mode with the full page cache on, a storefront page the cache may store gets
+ * nothing (Model/DevPageCache): a stored page would keep its bundle links after a source file changed.
  * Behaviour features (rustpack 0.5.0): a bundle holding code of a feature the deploy applied but
  * that is switched off now is left out (core: no bundles at all), so the page loads the stock files.
  */
@@ -87,6 +90,7 @@ class Injector
      * @param StepBack $stepBack
      * @param StoreManagerInterface $storeManager
      * @param StorefrontPage $storefrontPage
+     * @param DevPageCache $devPageCache
      */
     public function __construct(
         private readonly SelfCheck $selfCheck,
@@ -99,7 +103,8 @@ class Injector
         private readonly PageState $pageState,
         private readonly StepBack $stepBack,
         private readonly StoreManagerInterface $storeManager,
-        private readonly StorefrontPage $storefrontPage
+        private readonly StorefrontPage $storefrontPage,
+        private readonly DevPageCache $devPageCache
     ) {
     }
 
@@ -142,6 +147,9 @@ class Injector
         $handles = $layout->getUpdate()->getHandles();
         if ($storefront) {
             if (array_intersect($handles, $this->selfCheck->excludedHandles())) {
+                return null;
+            }
+            if ($this->devPageCache->keepsBundlesOff($layout)) {
                 return null;
             }
             // the small per-page-type entry, never the whole manifest (Model/StorefrontPage)

@@ -12,6 +12,7 @@ use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustpack\Console\Command\Status;
 use Storeframe\Rustpack\Model\Binary;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\SelfCheck;
 use Storeframe\Rustpack\Model\StepBack;
@@ -94,7 +95,8 @@ class SelfCheckTransformActiveTest extends TestCase
             $this->createStub(Filesystem::class),
             $this->createStub(ErrorCounter::class),
             $this->createStub(StepBack::class),
-            $this->createStub(StoreManagerInterface::class)
+            $this->createStub(StoreManagerInterface::class),
+            $this->createStub(DevPageCache::class)
         );
     }
 

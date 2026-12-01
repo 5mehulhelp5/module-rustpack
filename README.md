@@ -92,7 +92,9 @@ bin/magento rustpack:status     # READY, or which file changed since the build
 
 - Static file signing must be on (`dev/static/sign`), JS bundling and JS merging off, as in production. The build writes `pub/static/deployed_version.txt` when it is missing and never changes an existing one.
 - The build links the JavaScript and HTML template files of the themes and languages in use into `pub/static`, as Magento's developer mode does when a browser asks for them, and bundles them. Only files inside a module, theme or library `web` folder are ever bundled.
-- Every page checks the files its bundles were built from (size and modification time). After you edit or delete a bundled script or template, or change a RequireJS configuration (a new mixin, for example), the page loads single files again, so you always see your change, until the next `rustpack:build`, which rebuilds only what is out of date. A new file loads on its own until then. `rustpack:status` names the changed file.
+- Every page checks the files the build looked at (size and modification time, listed in `rustpack/dev-sources.json`), once per request. After you edit or delete a bundled script or template, edit a script the build left out of the bundles, or change a RequireJS configuration (a new mixin, for example), the page loads single files again, so you always see your change, until the next `rustpack:build`, which rebuilds only what is out of date. A new file loads on its own until then. `rustpack:status` names the changed file.
+- With the full page cache on (`full_page`, built-in or Varnish), pages the cache may store get no bundles, because a stored page would keep its bundle links after you edit a script. Pages it never stores (checkout, customer account, admin) keep them. `rustpack:status` warns about this; turn the page cache off while editing JS.
+- Shops that run compiled dependency injection (`generated/metadata` present) must run `bin/magento setup:di:compile` after updating the module.
 - CSS, LESS and grunt are not touched.
 - Nothing changes in production mode: the deploy builds the bundles as before.
 

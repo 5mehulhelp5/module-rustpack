@@ -30,6 +30,7 @@ use Storeframe\Rustpack\Console\Command\Status;
 use Storeframe\Rustpack\Model\Binary;
 use Storeframe\Rustpack\Model\Build\BundleBuilder;
 use Storeframe\Rustpack\Model\Build\SourcePublisher;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\InUse;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -111,8 +112,8 @@ class BuildBundlesAreasTest extends TestCase
             public int $problemAsked = 0;
             /** @var array[] per build: every argument after the previous release (a deploy hands the switches) */
             public array $more = [];
-            /** @var string[] with --dev-symlinks: the source files each bundle lists, below the context folder */
-            public array $sources = ['Vendor_Base/js/a.js'];
+            /** @var string[]|null with --dev-symlinks: the files dev-sources.json lists, below the context folder; null: none written */
+            public ?array $sources = ['Vendor_Base/js/a.js'];
 
             /**
              * @param string $root
@@ -181,15 +182,18 @@ class BuildBundlesAreasTest extends TestCase
                         continue;
                     }
                     $rjs = dirname($dir) . '/requirejs/require.min.js';
-                    $sources = [];
-                    if (($more[1] ?? false) === true) {
-                        // --dev-symlinks: every bundled source file, as the stat of its path in pub/static
+                    if (($more[1] ?? false) === true && $this->sources !== null) {
+                        // --dev-symlinks: every examined file, as the stat of its path in pub/static
                         clearstatcache();
+                        $files = [];
                         foreach ($this->sources as $path) {
                             $stat = stat(dirname($dir) . '/' . $path);
-                            $sources[] = ['path' => $path, 'real' => (string) realpath(dirname($dir) . '/' . $path),
-                                'size' => $stat['size'], 'mtime' => $stat['mtime'], 'sha256' => ''];
+                            $files[] = ['path' => $path, 'size' => $stat['size'], 'mtime' => $stat['mtime']];
                         }
+                        file_put_contents(
+                            $dir . '/' . SelfCheck::DEV_SOURCES_FILE,
+                            json_encode(['format' => 1, 'files' => $files])
+                        );
                     }
                     $core = [
                         'file' => 'core.aaaa.js',
@@ -197,9 +201,6 @@ class BuildBundlesAreasTest extends TestCase
                         'sha256' => hash('sha256', $js),
                         'modules' => ['a'],
                     ];
-                    if ($sources) {
-                        $core['sources'] = $sources;
-                    }
                     file_put_contents($dir . '/manifest.json', json_encode([
                         'format' => 1,
                         'deployed_version' => $version,
@@ -507,7 +508,8 @@ class BuildBundlesAreasTest extends TestCase
             self::filesystem($r['root']),
             $errors,
             $stepBack,
-            $this->stores()
+            $this->stores(),
+            $this->createStub(DevPageCache::class)
         );
     }
 
@@ -1352,6 +1354,7 @@ class BuildBundlesAreasTest extends TestCase
         $r['stepBack']->record('frontend/Acme/store/en_US', 'nl', 'default', 'bundles-after-requirejs');
         $r['stepBack']->record('frontend/Acme/plain/en_US', 'nl', 'default', 'bundles-after-requirejs');
         touch($r['root'] . '/app/code/Vendor/Base/view/base/web/js/a.js', time() - 50);
+        $r['selfCheck']->forget(); // a new request
         self::assertSame(
             'changed since rustpack:build: Vendor_Base/js/a.js',
             $r['selfCheck']->context('frontend/Acme/store/en_US')['reason'] ?? null,
@@ -1377,7 +1380,7 @@ class BuildBundlesAreasTest extends TestCase
     {
         // a manifest without source files (built in production) is not used and is built again
         $r = $this->release(self::ON + ['mode' => State::MODE_DEVELOPER]);
-        $r['binary']->sources = [];
+        $r['binary']->sources = null;
         $r['builder']->build([], true);
         $r['binary']->sources = ['Vendor_Base/js/a.js'];
         $r['binary']->builds = [];
@@ -1385,7 +1388,7 @@ class BuildBundlesAreasTest extends TestCase
         self::assertSame(
             ['adminhtml Acme/backend en_US', 'frontend Acme/store en_US,nl_NL'],
             $r['binary']->builds,
-            'new: developer mode: bundles without sources count as not built'
+            'new: developer mode: bundles without dev-sources.json count as not built'
         );
     }
 

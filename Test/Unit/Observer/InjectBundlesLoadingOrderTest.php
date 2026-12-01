@@ -28,6 +28,7 @@ use Magento\RequireJs\Block\Html\Head\Config as RequireJsHeadConfig;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\Inject\Injector;
 use Storeframe\Rustpack\Model\PageState;
 use Storeframe\Rustpack\Model\SelfCheck;
@@ -258,7 +259,8 @@ class InjectBundlesLoadingOrderTest extends TestCase
                 $this->createStub(PageState::class),
                 $this->createStub(StepBack::class),
                 $this->createStub(StoreManagerInterface::class),
-                $this->createStub(StorefrontPage::class)
+                $this->createStub(StorefrontPage::class),
+                $this->createStub(DevPageCache::class)
             )
         );
         $transport = new DataObject(['html' => self::BLOCK_HTML]);

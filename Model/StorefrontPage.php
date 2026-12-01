@@ -15,7 +15,7 @@ use Magento\Framework\Lock\LockManagerInterface;
  * A missing entry is built by one request at a time (lock); the others get nothing meanwhile and
  * their page loads the normal way.
  * Outside production mode nothing is cached: every request asks the self-check, which compares the
- * bundles' source files by size and modification time, so an edit is never hidden behind a bundle.
+ * files the build examined by size and modification time, so an edit is never hidden behind a bundle.
  */
 class StorefrontPage
 {

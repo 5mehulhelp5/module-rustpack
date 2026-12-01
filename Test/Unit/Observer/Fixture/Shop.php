@@ -54,6 +54,18 @@ class Shop
     /** @var bool Another request holds the lock. */
     public bool $locked = false;
 
+    /** @var string Magento's mode (State::MODE_*). */
+    public string $mode = 'production';
+
+    /** @var bool The full_page cache type is enabled. */
+    public bool $fullPageCache = false;
+
+    /** @var bool The page's layout is cacheable (the full page cache may store it). */
+    public bool $cacheable = true;
+
+    /** @var int How often the cache state was read. */
+    public int $cacheStateReads = 0;
+
     /**
      * Forgets the cached page entries (as a cache flush does), keeps the step-backs.
      *

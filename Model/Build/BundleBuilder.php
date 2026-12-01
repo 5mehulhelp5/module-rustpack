@@ -119,6 +119,8 @@ class BundleBuilder
         $this->onlyMissing = $onlyMissing;
         $this->output = $output;
         try {
+            // outside production mode a check made before this build may be out of date now
+            $this->selfCheck->forget();
             $this->run($options);
         } catch (\Throwable $e) {
             $this->say('rustpack: failed, no bundles: ' . $e->getMessage(), true);

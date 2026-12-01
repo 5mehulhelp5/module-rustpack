@@ -83,6 +83,10 @@ class GridDataOnce
     public function applies(Listing $listing): bool
     {
         try {
+            // the switches first: what transformActive() would refuse anyway costs no context check
+            if (!$this->selfCheck->isAdminEnabled() || empty($this->selfCheck->switches()[self::NAME])) {
+                return false;
+            }
             $class = get_class($listing);
             if ($class !== Listing::class && $class !== Listing::class . '\Interceptor') {
                 return false;

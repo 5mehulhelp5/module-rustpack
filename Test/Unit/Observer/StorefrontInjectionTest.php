@@ -7,6 +7,7 @@ use Magento\Backend\Model\UrlInterface as BackendUrl;
 use Magento\Csp\Model\SubresourceIntegrity;
 use Magento\Csp\Model\SubresourceIntegrityRepository;
 use Magento\Csp\Model\SubresourceIntegrityRepositoryPool;
+use Magento\Framework\App\Cache\StateInterface as CacheState;
 use Magento\Framework\App\CacheInterface;
 use Magento\Framework\App\RequestInterface;
 use Magento\Framework\App\Response\Http as HttpResponse;
@@ -33,6 +34,7 @@ use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\Inject\Injector;
 use Storeframe\Rustpack\Model\PageState;
 use Storeframe\Rustpack\Model\ResponseCheck;
@@ -144,7 +146,7 @@ class StorefrontInjectionTest extends TestCase
     private function selfCheck(Shop $shop): SelfCheck
     {
         $state = $this->createStub(State::class);
-        $state->method('getMode')->willReturn(State::MODE_PRODUCTION);
+        $state->method('getMode')->willReturnCallback(static fn(): string => $shop->mode);
         return new ShopSelfCheck(
             $shop,
             new ShopConfig($shop),
@@ -153,6 +155,22 @@ class StorefrontInjectionTest extends TestCase
             $this->createStub(StorageInterface::class),
             $this->cache($shop)
         );
+    }
+
+    /**
+     * The shop's cache type state: only `full_page` may be on.
+     *
+     * @param Shop $shop
+     * @return CacheState
+     */
+    private function cacheState(Shop $shop): CacheState
+    {
+        $cacheState = $this->createStub(CacheState::class);
+        $cacheState->method('isEnabled')->willReturnCallback(static function ($type) use ($shop): bool {
+            $shop->cacheStateReads++;
+            return $type === DevPageCache::CACHE_TYPE && $shop->fullPageCache;
+        });
+        return $cacheState;
     }
 
     /**
@@ -261,7 +279,8 @@ class StorefrontInjectionTest extends TestCase
                 $state,
                 $this->stepBack($shop),
                 $storeManager,
-                $pages
+                $pages,
+                new DevPageCache($selfCheck, $this->cacheState($shop))
             )
         );
         $update = $this->createStub(ProcessorInterface::class);
@@ -272,6 +291,7 @@ class StorefrontInjectionTest extends TestCase
             static fn($name) => $name === 'requirejs-config' ? $headConfig : false
         );
         $layout->method('getUpdate')->willReturn($update);
+        $layout->method('isCacheable')->willReturnCallback(static fn(): bool => $shop->cacheable);
         $block = $this->createStub(AbstractBlock::class);
         $block->method('getNameInLayout')->willReturn('require.js');
         $block->method('getLayout')->willReturn($layout);
@@ -666,6 +686,39 @@ class StorefrontInjectionTest extends TestCase
             ['ok_handle'],
             $this->selfCheck($shop)->excludedHandles(),
             'exclusion list: anything that is not a handle name is dropped'
+        );
+    }
+
+    public function testFullPageCacheOutsideProduction(): void
+    {
+        $seen = [];
+        $cases = [
+            'developer, page cache on, cacheable page' => [State::MODE_DEVELOPER, true, true],
+            'developer, page cache on, page never stored' => [State::MODE_DEVELOPER, true, false],
+            'developer, page cache off, cacheable page' => [State::MODE_DEVELOPER, false, true],
+            'default, page cache on, cacheable page' => [State::MODE_DEFAULT, true, true],
+            'production, page cache on, cacheable page' => [State::MODE_PRODUCTION, true, true],
+        ];
+        foreach ($cases as $name => [$mode, $fpc, $cacheable]) {
+            $shop = self::shop(self::ON);
+            $shop->mode = $mode;
+            $shop->fullPageCache = $fpc;
+            $shop->cacheable = $cacheable;
+            $r = $this->request($shop);
+            $seen[$name] = [array_keys((array) ($r['data']['bundles'] ?? [])), $shop->cacheStateReads > 0];
+        }
+        $bundles = ['rustpack/core.aaaa', 'rustpack/page_one.bbbb'];
+        self::assertSame(
+            [
+                'developer, page cache on, cacheable page' => [[], true],
+                'developer, page cache on, page never stored' => [$bundles, true],
+                'developer, page cache off, cacheable page' => [$bundles, true],
+                'default, page cache on, cacheable page' => [[], true],
+                'production, page cache on, cacheable page' => [$bundles, false],
+            ],
+            $seen,
+            'new: outside production with the full page cache on, a page the cache may store gets no bundles;'
+            . ' other pages, the cache off and production (cache state never read) are as before'
         );
     }
 

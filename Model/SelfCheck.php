@@ -17,9 +17,9 @@ use Magento\Store\Model\ScopeInterface;
  * version and context. Also every switch of the module, admin and storefront. Every switch is on
  * by default (etc/config.xml) and stays as an off-switch.
  * Outside production mode (developer or default mode) nothing is cached or stamped: a context is
- * checked on every request against the source files its bundles were built from (`sources` in the
- * manifest, written by `rustpack:build` in that mode), by size and modification time only, and
- * against the RequireJS files by content.
+ * checked once per request (kept in this object) against the files its build examined
+ * (`rustpack/dev-sources.json`, written by `rustpack:build` in that mode), by size and modification
+ * time only, and against the RequireJS files by content.
  */
 class SelfCheck
 {
@@ -58,7 +58,7 @@ class SelfCheck
 
     public const REASON_NOT_VERIFIED = 'not verified at deploy';
 
-    /** Outside production mode: the manifest lists no source files, so it was not built in this mode. */
+    /** Outside production mode: no readable dev-sources.json, so the context was not built in this mode. */
     public const REASON_NOT_DEV_BUILT = 'not built for this mode, run bin/magento rustpack:build';
 
     /** Outside production mode: a source file of a bundle (or a RequireJS file) changed after the build. */
@@ -66,6 +66,9 @@ class SelfCheck
 
     /** The version file below pub/static. */
     public const VERSION_FILE = 'deployed_version.txt';
+
+    /** Written by a developer-mode build next to the manifest: every file the build examined. */
+    public const DEV_SOURCES_FILE = 'dev-sources.json';
 
     /** Written at deploy next to a storefront manifest that passed the full check. */
     public const STAMP_FILE = 'verified.json';
@@ -88,6 +91,13 @@ class SelfCheck
 
     /** @var array<string, array<string, mixed>> */
     private array $memo = [];
+
+    /**
+     * Outside production mode: the check of each context made in this request (`context`).
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    private array $devMemo = [];
 
     /**
      * File identity (device, inode, size, change times) => sha256, while the deploy stamps.
@@ -443,8 +453,10 @@ class SelfCheck
      * bundle = ['id' => 'rustpack/<file without .js>', 'file' => the name
      * RequireJS requests (.min.js when minify is on), 'modules' => [...], 'paths' => [id => path]],
      * or ['ok' => false, 'reason' => '...'].
-     * Outside production mode never cached: with `$useCache` (a page request) no bundle is hashed,
-     * without it (rustpack:status) every bundle is; the source files and RequireJS files are always checked.
+     * Outside production mode never cached: with `$useCache` (a page request) no bundle is hashed and
+     * the check is made once per request (kept in this object, `forget()`), without it
+     * (rustpack:status) it is made again and every bundle is hashed; the source files and RequireJS
+     * files are always checked.
      *
      * @param string $context
      * @param bool $useCache
@@ -454,7 +466,11 @@ class SelfCheck
     {
         $version = $this->deployedVersion();
         if ($this->developerMode()) {
-            return $this->compute($context, $version, !$useCache, true);
+            $key = $context . '|' . $version;
+            if ($useCache && isset($this->devMemo[$key])) {
+                return $this->devMemo[$key];
+            }
+            return $this->devMemo[$key] = $this->compute($context, $version, !$useCache, true);
         }
         $key = self::CACHE_PREFIX . hash('sha256', $context . '|' . $version);
         if ($useCache && isset($this->memo[$key])) {
@@ -477,59 +493,86 @@ class SelfCheck
     }
 
     /**
-     * Outside production mode: the first source file of a bundle that changed since the build.
+     * Outside production mode: forgets the checks made so far, as a new request would.
      *
-     * Its path below the context folder; null when none did. A file changed when it is missing, when its
-     * size or modification time differ from the manifest, or when it was modified in the same second
-     * as the manifest or later (an edit of the same size in the build's own second). Stat only: the
-     * path in pub/static is a link to the source, and stat follows it.
+     * A build calls it before it asks which contexts are ready.
+     *
+     * @return void
+     */
+    public function forget(): void
+    {
+        $this->devMemo = [];
+    }
+
+    /**
+     * Outside production mode: the files listed in a context's dev-sources.json; null when it is
+     * missing or unreadable.
      *
      * @param string $context
-     * @param array<string,mixed> $manifest the decoded manifest.json
+     * @return array<int, mixed>|null
+     */
+    public function devSources(string $context): ?array
+    {
+        $file = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)
+            ->getAbsolutePath($context . '/rustpack/' . self::DEV_SOURCES_FILE);
+        $data = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (!is_array($data) || ($data['format'] ?? null) !== Binary::MANIFEST_FORMAT
+            || !is_array($data['files'] ?? null) || !array_is_list($data['files'])
+        ) {
+            return null;
+        }
+        return $data['files'];
+    }
+
+    /**
+     * Outside production mode: the first listed file that changed since the build.
+     *
+     * `$files` as `devSources()` gives them. Its path below the context folder; null when none did.
+     * A file changed when it is missing, when its size or modification time differ from the list, or
+     * when it was modified in the same second as the manifest or later (an edit of the same size in
+     * the build's own second). Stat only, each path once: the path in pub/static is a link to the
+     * source, and stat follows it.
+     *
+     * @param string $context
+     * @param array<int, mixed> $files
      * @return string|null
      */
-    public function changedSource(string $context, array $manifest): ?string
+    public function changedSource(string $context, array $files): ?string
     {
-        $static = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW);
-        $base = $static->getAbsolutePath($context);
+        $base = $this->filesystem->getDirectoryRead(DirectoryList::STATIC_VIEW)->getAbsolutePath($context);
         clearstatcache();
-        // phpcs:ignore Generic.PHP.NoSilencedErrors -- a missing manifest is an answer, not an error
-        $built = @filemtime($base . '/rustpack/manifest.json');
-        $entries = [$manifest['core'] ?? null, ...array_values((array) ($manifest['handles'] ?? []))];
-        foreach ($entries as $entry) {
-            foreach (is_array($entry) ? (array) ($entry['sources'] ?? []) : [] as $source) {
-                $path = is_array($source) ? ($source['path'] ?? null) : null;
-                if (!is_string($path) || !preg_match(self::NAME_PATTERN, $path) || str_contains($path, '..')) {
-                    return is_string($path) ? $path : '?';
-                }
-                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a missing file is an answer, not an error
-                $stat = @stat($base . '/' . $path);
-                if (!is_array($stat) || !is_int($source['size'] ?? null) || !is_int($source['mtime'] ?? null)
-                    || $stat['size'] !== $source['size'] || $stat['mtime'] !== $source['mtime']
-                    || $built === false || $stat['mtime'] >= $built
-                ) {
-                    return $path;
-                }
+        $built = $this->statFile($base . '/rustpack/manifest.json');
+        $seen = [];
+        foreach ($files as $source) {
+            $path = is_array($source) ? ($source['path'] ?? null) : null;
+            if (!is_string($path) || !preg_match(self::NAME_PATTERN, $path) || str_contains($path, '..')) {
+                return is_string($path) ? $path : '?';
+            }
+            if (isset($seen[$path])) {
+                continue;
+            }
+            $seen[$path] = true;
+            $stat = $this->statFile($base . '/' . $path);
+            if (!is_array($stat) || !is_int($source['size'] ?? null) || !is_int($source['mtime'] ?? null)
+                || $stat['size'] !== $source['size'] || $stat['mtime'] !== $source['mtime']
+                || !is_array($built) || $stat['mtime'] >= $built['mtime']
+            ) {
+                return $path;
             }
         }
         return null;
     }
 
     /**
-     * Whether any bundle of a decoded manifest lists its source files.
+     * `stat()` of a file, following links; false when it is missing. One call per file and check.
      *
-     * @param array<string,mixed> $manifest
-     * @return bool
+     * @param string $file
+     * @return array<int|string, int>|false
      */
-    private function hasSources(array $manifest): bool
+    protected function statFile(string $file): array|false
     {
-        $entries = [$manifest['core'] ?? null, ...array_values((array) ($manifest['handles'] ?? []))];
-        foreach ($entries as $entry) {
-            if (is_array($entry) && !empty($entry['sources'])) {
-                return true;
-            }
-        }
-        return false;
+        // phpcs:ignore Generic.PHP.NoSilencedErrors -- a missing file is an answer, not an error
+        return @stat($file);
     }
 
     /**
@@ -558,8 +601,8 @@ class SelfCheck
 
     /**
      * Checks the manifest of a context; with `$hash` false no bundle's sha256 is compared. With `$dev`
-     * (outside production mode) the manifest must list its source files and none may have changed, and
-     * the RequireJS files are compared by content whatever `$hash` says.
+     * (outside production mode) the context must have its dev-sources.json and none of the files it
+     * lists may have changed, and the RequireJS files are compared by content whatever `$hash` says.
      *
      * @param string $context
      * @param string $version
@@ -612,7 +655,8 @@ class SelfCheck
         }
         $rjsPath = $static->getAbsolutePath($context . '/' . $rjs['file']);
         if ($dev) {
-            if (!$this->hasSources($m)) {
+            $sources = $this->devSources($context);
+            if ($sources === null) {
                 return $fail(self::REASON_NOT_DEV_BUILT);
             }
             // Magento rewrites the RequireJS configuration on every page in developer mode: compare content
@@ -628,7 +672,7 @@ class SelfCheck
                     return $fail(self::REASON_CHANGED . $file);
                 }
             }
-            $changed = $this->changedSource($context, $m);
+            $changed = $this->changedSource($context, $sources);
             if ($changed !== null) {
                 return $fail(self::REASON_CHANGED . $changed);
             }

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustpack\Test\Unit\Model;
 
+use Magento\Framework\App\Cache\StateInterface as CacheState;
 use Magento\Framework\App\CacheInterface;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\Filesystem\DirectoryList;
@@ -17,6 +18,7 @@ use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustpack\Console\Command\Status;
 use Storeframe\Rustpack\Model\Binary;
+use Storeframe\Rustpack\Model\DevPageCache;
 use Storeframe\Rustpack\Model\ErrorCounter;
 use Storeframe\Rustpack\Model\SelfCheck;
 use Storeframe\Rustpack\Model\StepBack;
@@ -27,11 +29,11 @@ use Symfony\Component\Console\Output\BufferedOutput;
 /**
  * Developer and default mode in Model/SelfCheck.php, Model/StorefrontPage.php and
  * Console/Command/Status.php: the mode refusal is lifted while the other settings stay required;
- * a context is checked on every request against the source files its bundles list (`sources`),
+ * a context is checked once per request against the files its build examined (dev-sources.json),
  * by size and modification time, and against the RequireJS files by content; nothing is cached or
- * stamped. Production mode keeps its stamp and cache and never reads `sources`. The files are real
- * files in a temporary folder: source files outside pub/static, linked into it as Magento's
- * developer mode does.
+ * stamped. Production mode keeps its stamp and cache and never reads dev-sources.json. The files
+ * are real files in a temporary folder: source files outside pub/static, linked into it as
+ * Magento's developer mode does.
  */
 class SelfCheckDeveloperModeTest extends TestCase
 {
@@ -42,6 +44,8 @@ class SelfCheckDeveloperModeTest extends TestCase
         'jquery/jquery.cookie.js' => 'define("jquery/jquery.cookie",[],function(){});',
         'Vendor_Module/js/view.js' => 'define("Vendor_Module/js/view",[],function(){});',
         'Vendor_Module/template/item.html' => '<div data-bind="text: name"></div>',
+        // examined by the build, kept out of the bundles (not a single define)
+        'Vendor_Module/js/other.js' => 'var notAModule = 1;',
     ];
 
     /** @var string[] temporary folders made by this test */
@@ -75,8 +79,8 @@ class SelfCheckDeveloperModeTest extends TestCase
 
     /**
      * A shop folder with one built context: the source files under lib/web and app/code, linked into
-     * pub/static, RequireJS and its configuration, and a manifest listing the sources (unless
-     * `$withSources` is false: a production build).
+     * pub/static, RequireJS and its configuration, a manifest and dev-sources.json listing every
+     * source (unless `$withSources` is false: a production build).
      *
      * @param bool $withSources
      * @return string the shop folder
@@ -98,8 +102,7 @@ class SelfCheckDeveloperModeTest extends TestCase
             touch($real, $past);
             is_dir(dirname($ctx . '/' . $path)) || mkdir(dirname($ctx . '/' . $path), 0777, true);
             symlink($real, $ctx . '/' . $path);
-            $sources[] = ['path' => $path, 'real' => $real, 'size' => strlen($content), 'mtime' => $past,
-                'sha256' => hash('sha256', $content)];
+            $sources[] = ['path' => $path, 'size' => strlen($content), 'mtime' => $past];
         }
         mkdir($ctx . '/requirejs', 0777, true);
         mkdir($ctx . '/rustpack', 0777, true);
@@ -111,7 +114,10 @@ class SelfCheckDeveloperModeTest extends TestCase
         $core = ['file' => 'core.aaaa.js', 'min_file' => 'core.aaaa.min.js', 'sha256' => hash('sha256', $js),
             'modules' => ['jquery/jquery.cookie', 'Vendor_Module/js/view', 'text!Vendor_Module/template/item.html']];
         if ($withSources) {
-            $core['sources'] = $sources;
+            file_put_contents(
+                $ctx . '/rustpack/' . SelfCheck::DEV_SOURCES_FILE,
+                json_encode(['format' => 1, 'files' => $sources])
+            );
         }
         file_put_contents($ctx . '/rustpack/manifest.json', json_encode([
             'format' => 1,
@@ -127,7 +133,8 @@ class SelfCheckDeveloperModeTest extends TestCase
 
     /**
      * A SelfCheck over a shop folder in a mode; every setting rustpack needs holds unless `$flags` says
-     * otherwise. `$cache` collects what is cached.
+     * otherwise. `$cache` collects what is cached; the SelfCheck counts its stat() calls per file in
+     * its public `$stats`.
      *
      * @param string $root
      * @param string $mode
@@ -158,7 +165,19 @@ class SelfCheckDeveloperModeTest extends TestCase
         });
         $drivers = new DriverPool();
         $filesystem = new Filesystem(new DirectoryList($root), new ReadFactory($drivers), new WriteFactory($drivers));
-        return new SelfCheck($config, $state, $filesystem, $version, $store);
+        return new class($config, $state, $filesystem, $version, $store) extends SelfCheck {
+            /** @var array<string, int> file => stat() calls */
+            public array $stats = [];
+
+            /**
+             * @inheritdoc
+             */
+            protected function statFile(string $file): array|false
+            {
+                $this->stats[$file] = ($this->stats[$file] ?? 0) + 1;
+                return parent::statFile($file);
+            }
+        };
     }
 
     /**
@@ -227,20 +246,25 @@ class SelfCheckDeveloperModeTest extends TestCase
                 $check->verifiedContext(self::CONTEXT)['ok'] ?? null,
                 $mode . ': the storefront needs no deploy stamp outside production'
             );
-            self::assertNull($check->changedSource(self::CONTEXT, self::manifest($root)), $mode . ': no file changed');
+            self::assertNull(
+                $check->changedSource(self::CONTEXT, (array) $check->devSources(self::CONTEXT)),
+                $mode . ': no file changed'
+            );
         }
     }
 
     /**
-     * The decoded manifest of the shop's context.
+     * The decoded dev-sources.json of the shop's context.
      *
      * @param string $root
      * @return array<string, mixed>
      */
-    private static function manifest(string $root): array
+    private static function devSources(string $root): array
     {
         return json_decode(
-            (string) file_get_contents($root . '/pub/static/' . self::CONTEXT . '/rustpack/manifest.json'),
+            (string) file_get_contents(
+                $root . '/pub/static/' . self::CONTEXT . '/rustpack/' . SelfCheck::DEV_SOURCES_FILE
+            ),
             true
         );
     }
@@ -274,15 +298,17 @@ class SelfCheckDeveloperModeTest extends TestCase
             $manifest = $root . '/pub/static/' . self::CONTEXT . '/rustpack/manifest.json';
             if ($name === 'same second as the build') {
                 // the manifest's own time, and the source's recorded time, in that second
-                $m = self::manifest($root);
-                $m['core']['sources'][0]['mtime'] = time() - 10;
-                file_put_contents($manifest, json_encode($m));
+                $m = self::devSources($root);
+                $m['files'][0]['mtime'] = time() - 10;
+                file_put_contents(dirname($manifest) . '/' . SelfCheck::DEV_SOURCES_FILE, json_encode($m));
                 touch($manifest, time() - 10);
                 touch(self::real($root, $path), time() - 10);
             }
             $check = $this->selfCheck($root, State::MODE_DEVELOPER);
             $before = $check->context(self::CONTEXT)['ok'] ?? null;
             $edit(self::real($root, $path), $manifest);
+            // the next request
+            $check = $this->selfCheck($root, State::MODE_DEVELOPER);
             $seen[$name] = [
                 $before,
                 $check->context(self::CONTEXT),
@@ -315,6 +341,7 @@ class SelfCheckDeveloperModeTest extends TestCase
         touch($config, time() + 5);
         $same = $check->context(self::CONTEXT)['ok'] ?? null;
         file_put_contents($config, 'require.config({config:{mixins:{"a":{"b":true}}}});');
+        $check->forget(); // the next request
         self::assertSame(
             [true, ['ok' => false, 'reason' => 'changed since rustpack:build: requirejs-config.js']],
             [$same, $check->context(self::CONTEXT)],
@@ -328,7 +355,7 @@ class SelfCheckDeveloperModeTest extends TestCase
         self::assertSame(
             ['ok' => false, 'reason' => SelfCheck::REASON_NOT_DEV_BUILT],
             $this->selfCheck($root, State::MODE_DEVELOPER)->context(self::CONTEXT),
-            'new: a manifest without sources was not built in this mode: run rustpack:build'
+            'new: a context without dev-sources.json was not built in this mode: run rustpack:build'
         );
     }
 
@@ -341,6 +368,106 @@ class SelfCheckDeveloperModeTest extends TestCase
         $check->context(self::CONTEXT, false);
         $check->verifiedContext(self::CONTEXT);
         self::assertSame([], $cache, 'new: no check result is cached outside production');
+    }
+
+    public function testAnUnreadableFileListIsNotBuiltForThisMode(): void
+    {
+        $seen = [];
+        foreach (['not json' => '{', 'other format' => '{"format":2,"files":[]}', 'no list' => '{"format":1}',
+            'not a list' => '{"format":1,"files":{"a":{}}}'] as $name => $text) {
+            $root = $this->shop();
+            file_put_contents(
+                $root . '/pub/static/' . self::CONTEXT . '/rustpack/' . SelfCheck::DEV_SOURCES_FILE,
+                $text
+            );
+            $seen[$name] = $this->selfCheck($root, State::MODE_DEVELOPER)->context(self::CONTEXT)['reason'] ?? null;
+        }
+        self::assertSame(
+            array_fill_keys(['not json', 'other format', 'no list', 'not a list'], SelfCheck::REASON_NOT_DEV_BUILT),
+            $seen,
+            'new: an invalid dev-sources.json counts as not built in this mode'
+        );
+    }
+
+    public function testEachListedPathIsStatedOncePerCheck(): void
+    {
+        $root = $this->shop();
+        $list = self::devSources($root);
+        // a path listed twice is looked at once
+        $list['files'][] = $list['files'][1];
+        file_put_contents(
+            $root . '/pub/static/' . self::CONTEXT . '/rustpack/' . SelfCheck::DEV_SOURCES_FILE,
+            json_encode($list)
+        );
+        $check = $this->selfCheck($root, State::MODE_DEVELOPER);
+        $ok = $check->context(self::CONTEXT)['ok'] ?? null;
+        $base = $root . '/pub/static/' . self::CONTEXT . '/';
+        $expected = [$base . 'rustpack/manifest.json' => 1];
+        foreach (array_keys(self::SOURCES) as $path) {
+            $expected[$base . $path] = 1;
+        }
+        self::assertSame(
+            [true, $expected],
+            [$ok, $check->stats],
+            'new: the manifest and each listed path are stated once'
+        );
+    }
+
+    public function testOneCheckPerRequestShared(): void
+    {
+        $root = $this->shop();
+        $check = $this->selfCheck($root, State::MODE_DEVELOPER);
+        // the page injection and the grid plugin ask in the same request
+        $first = $check->context(self::CONTEXT);
+        $second = $check->context(self::CONTEXT);
+        $afterTwo = array_sum($check->stats);
+        $check->context(self::CONTEXT, false);
+        $afterStatus = array_sum($check->stats);
+        $check->forget();
+        $check->context(self::CONTEXT);
+        self::assertSame(
+            [true, true, 5, 10, 15],
+            [$first['ok'] ?? null, $first === $second, $afterTwo, $afterStatus, array_sum($check->stats)],
+            'new: two callers in one request share one check; rustpack:status (no cache) and a new request'
+            . ' check again'
+        );
+    }
+
+    public function testARestoredFileTheBuildKeptOutMakesTheContextNotReady(): void
+    {
+        $root = $this->shop();
+        $other = self::real($root, 'Vendor_Module/js/other.js');
+        self::assertSame(
+            [true, false],
+            [
+                $this->selfCheck($root, State::MODE_DEVELOPER)->context(self::CONTEXT)['ok'] ?? null,
+                in_array('Vendor_Module/js/other', self::manifestModules($root), true),
+            ],
+            'the build examined other.js and kept it out of the bundles'
+        );
+        // restored to a plain define: the next build would bundle it
+        file_put_contents($other, 'define("Vendor_Module/js/other",[],function(){});');
+        touch($other, time() - 50);
+        self::assertSame(
+            ['ok' => false, 'reason' => 'changed since rustpack:build: Vendor_Module/js/other.js'],
+            $this->selfCheck($root, State::MODE_DEVELOPER)->context(self::CONTEXT),
+            'new: a file the build examined but did not bundle is watched too'
+        );
+    }
+
+    /**
+     * The core module ids of the shop's manifest.
+     *
+     * @param string $root
+     * @return string[]
+     */
+    private static function manifestModules(string $root): array
+    {
+        $m = json_decode(
+            (string) file_get_contents($root . '/pub/static/' . self::CONTEXT . '/rustpack/manifest.json'),
+            true
+        );
+        return $m['core']['modules'];
     }
 
     public function testProductionIgnoresSourcesAndKeepsItsCacheAndStamp(): void
@@ -362,7 +489,7 @@ class SelfCheckDeveloperModeTest extends TestCase
                 $uncached['ok'] ?? null,
                 !array_key_exists('sources', (array) ($uncached['core'] ?? [])),
             ],
-            'unchanged: production caches the check per deploy version and never reads sources'
+            'unchanged: production caches the check per deploy version and never reads dev-sources.json'
         );
         self::assertSame(
             ['ok' => false, 'reason' => SelfCheck::REASON_NOT_VERIFIED],
@@ -430,10 +557,12 @@ class SelfCheckDeveloperModeTest extends TestCase
             $pages = new StorefrontPage($counting, $store, $lock);
             $results = [];
             for ($i = 0; $i < 3; $i++) {
+                $inner->forget(); // each request
                 $page = $pages->get(self::CONTEXT, ['default', 'cms_index_index']);
                 $results[] = $page['selected']['core']['id'] ?? null;
             }
             unlink(self::real($root, 'Vendor_Module/js/view.js'));
+            $inner->forget();
             $results[] = $pages->get(self::CONTEXT, ['default'])['selected']['core']['id'] ?? null;
             $seen[$mode] = [$counting->asked, $results, count($cache)];
         }
@@ -469,24 +598,46 @@ class SelfCheckDeveloperModeTest extends TestCase
         $stepBack->method('records')->willReturn([]);
         $stores = $this->createStub(StoreManagerInterface::class);
         $stores->method('getStores')->willReturn([]);
-        $status = new Status($check, $this->createStub(Binary::class), $filesystem, $counter, $stepBack, $stores);
-        $output = new BufferedOutput();
-        (new \ReflectionMethod(Status::class, 'execute'))->invoke(
-            $status,
-            $this->createStub(InputInterface::class),
-            $output
-        );
-        $lines = explode("\n", $output->fetch());
+        $seen = [];
+        foreach (['page cache off' => false, 'page cache on' => true] as $case => $fpc) {
+            $cacheState = $this->createStub(CacheState::class);
+            $cacheState->method('isEnabled')->willReturnCallback(
+                static fn($type): bool => $fpc && $type === DevPageCache::CACHE_TYPE
+            );
+            $status = new Status(
+                $check,
+                $this->createStub(Binary::class),
+                $filesystem,
+                $counter,
+                $stepBack,
+                $stores,
+                new DevPageCache($check, $cacheState)
+            );
+            $output = new BufferedOutput();
+            (new \ReflectionMethod(Status::class, 'execute'))->invoke(
+                $status,
+                $this->createStub(InputInterface::class),
+                $output
+            );
+            $seen[$case] = array_values(array_filter(
+                explode("\n", $output->fetch()),
+                static fn(string $l): bool => str_starts_with($l, 'settings:') || str_starts_with($l, 'warning:')
+                    || str_contains($l, self::CONTEXT)
+            ));
+        }
+        $lines = [
+            'settings: ok (developer or default mode, JS bundling off, JS merging off, static signing on)',
+            '  frontend/Vendor/theme/en_US: not ready: changed since rustpack:build: Vendor_Module/js/view.js',
+        ];
         self::assertSame(
             [
-                'settings: ok (developer or default mode, JS bundling off, JS merging off, static signing on)',
-                '  frontend/Vendor/theme/en_US: not ready: changed since rustpack:build: Vendor_Module/js/view.js',
+                'page cache off' => $lines,
+                'page cache on' => [$lines[0], 'warning: developer mode with full_page cache on: cacheable pages'
+                    . ' load files the normal way; turn the page cache off while editing JS', $lines[1]],
             ],
-            array_values(array_filter(
-                $lines,
-                static fn(string $l): bool => str_starts_with($l, 'settings:') || str_contains($l, self::CONTEXT)
-            )),
-            'new: rustpack:status outside production says the mode is fine and names the changed file'
+            $seen,
+            'new: rustpack:status outside production says the mode is fine, names the changed file and warns'
+            . ' while the full page cache is on'
         );
     }
 
