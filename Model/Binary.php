@@ -14,7 +14,7 @@ use Magento\Framework\Component\ComponentRegistrar;
 class Binary
 {
     /** `rustpack --version` output this module release accepts. */
-    public const ACCEPTED_VERSION = 'rustpack 0.9.1 (manifest format 1)';
+    public const ACCEPTED_VERSION = 'rustpack 0.10.0 (manifest format 1)';
 
     /** Manifest format this module reads. */
     public const MANIFEST_FORMAT = 1;
