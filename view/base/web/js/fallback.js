@@ -14,6 +14,9 @@
  *         later: its define() calls are then dropped, the page stays on the single files.
  * "No code yet" is `fetched && !inited`; a module that is inited but not defined only waits for its
  * dependencies (mixin targets, text! XHRs, domReady!) and is never touched.
+ *  - f:   a script RequireJS did not load calls define() without a name; it is passed on under a
+ *         private name and required once, so RequireJS cannot bind it to the next module that
+ *         loads (nothing is unbundled; console line and events list only, never posted).
  * Every recovery is one event: console.warn, and in the admin a POST to the error counter
  * (admin session + form key). The Page Builder stage iframe is sandboxed (opaque origin, no
  * same-origin requests), so it hands its events to the parent page, which posts them.
@@ -156,11 +159,16 @@
         }
     }
 
-    function report(trigger, bid, ids) {
+    /** An event that needs no recovery: console line and events list only, never posted. */
+    function note(trigger, bid, ids) {
         st.events.push({ t: Math.round(window.performance ? performance.now() : 0), trigger: trigger, bundle: bid, ids: ids.slice(0, 50), n: ids.length });
         try {
             window.console && console.warn && console.warn('rustpack fallback: ' + JSON.stringify({ trigger: trigger, bundle: bid, ids: ids }));
         } catch (e) { /* no console */ }
+    }
+
+    function report(trigger, bid, ids) {
+        note(trigger, bid, ids);
         if (sandboxed) {
             try {
                 window.parent.postMessage({ rustpackFallback: { ctx: d.ctx, trigger: trigger, bundle: bid, ids: ids.slice(0, MAX_POST_IDS) } }, '*');
@@ -303,11 +311,42 @@
     // listener is off its node, and its defines would stay in RequireJS's queue until the next single
     // file's load, where the first require() made while they are taken in meets that file's own
     // anonymous define ("Mismatched anonymous define() module") and the page stops.
-    var origDefine = window.define, lastScript = null, lastBid = null;
+    // A define() without a name from a script RequireJS did not load (no data-requiremodule: a plain
+    // <script> tag, inline code) is bound by RequireJS to whatever load finishes next, so that module
+    // gets the other script's code and the page's components never start. Such a call is passed on
+    // under a private name and that name is required once: nothing is bound to the wrong module and
+    // the other script's factory runs, as it would without RequireJS. Its arguments are unchanged.
+    var origDefine = window.define, lastScript = null, lastBid = null, foreignSeq = 0;
     if (typeof origDefine === 'function') {
         var trackedDefine = function (name) {
+            var foreign = null;
             try {
                 var cs = document.currentScript, bid = null;
+                // only while RequireJS loads with its own loader (as installed here): a replaced
+                // loader may add script nodes without data-requiremodule and complete them itself
+                if (typeof name !== 'string' && cs && typeof cs.hasAttribute === 'function'
+                    && !cs.hasAttribute('data-requiremodule') && typeof r === 'function'
+                    && r.load === myLoad && r.s.contexts._.load === firstContextLoad) {
+                    foreign = '__rpforeign/' + (++foreignSeq);
+                    note('f', foreign, cs.src ? [String(cs.src).slice(0, 200)] : []);
+                }
+            } catch (e) {
+                foreign = null;
+                fail(e);
+            }
+            if (foreign) {
+                var args = [foreign];
+                for (var i = 0; i < arguments.length; i++) {
+                    args.push(arguments[i]);
+                }
+                var result = origDefine.apply(this, args);
+                // started on RequireJS's next tick, with whatever configuration is applied by then
+                r([foreign]);
+                return result;
+            }
+            try {
+                cs = document.currentScript;
+                bid = null;
                 if (cs) {
                     if (cs !== lastScript) {
                         lastScript = cs;
@@ -458,6 +497,7 @@
     // (its ids load as single files; ids the other map lists are left to it), one console line is
     // written, and nothing of the other code is changed. A bundle already loading is left to finish.
     var guardOn = !!d.g, guarded = false, inGuard = false, myLoad = r.load, contextLoad = null;
+    var firstContextLoad = r.s.contexts._.load;
     function guardCheck(when) {
         if (!guardOn || guarded || inGuard) {
             return;

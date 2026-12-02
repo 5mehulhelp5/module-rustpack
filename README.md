@@ -57,6 +57,7 @@ On a light admin with few extensions there is nothing to gain: the stock loading
 
 - **Any problem means normal loading.** Before adding bundles to a page, the module checks the settings, that the bundles belong to this deploy and that no file was changed. In the browser a small safety script reloads a missing, broken or very late bundle as single files.
 - **Extensions keep their changes.** A script that an extension changes through a RequireJS "mixin" is never put in a bundle.
+- **Scripts loaded outside RequireJS stay apart.** A script added with a plain `<script>` tag that calls `define()` without a name (common in UMD library builds) would otherwise be mistaken by RequireJS for the next module that loads. The safety script gives it its own private name and runs it, so neither it nor the page's modules break.
 - **It steps back by itself** when another extension moves or rewrites its output, per page type, until the next deploy or cache flush. The code names no theme or extension; see "Extensions that move scripts" below for the fix.
 - **No Magento or extension file is changed.** Only plugins, observers, layout and settings.
 - **Follows Magento's mode.** In production mode the deploy builds the bundles. In developer and default mode nothing happens until you run `bin/magento rustpack:build`, and an edited script is never hidden behind an old bundle (see "Developer mode").
