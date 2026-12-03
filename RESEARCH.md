@@ -114,6 +114,44 @@ What would change the answer: one combined package of the safe pieces, measured 
 
 On a slow phone the checkout is usable about 5.5 s sooner, but its first paint comes about 0.8 s later and the layout moves a bit more while loading. The remaining phone time is mostly pictures (about 2 MB) and third-party scripts (about 1 MB), against 0.4 MB of the shop's own JavaScript.
 
+One stylesheet per page type was also measured, after the bundles: on HTTP/2 the phone's first paint came 0.28–0.35 s later than with the separate files, so it was dropped. The earlier estimate of a 0.2–0.6 s gain assumed HTTP/1.1.
+
+## In production
+
+Rustpack has run on production shops since December 2026. Measured from server logs on the first one, the days before against the days after, real visitors only:
+
+| What | Before | After |
+|---|---|---|
+| Storefront: script files per page view | 56–57 | 16 |
+| Storefront: first visit with an empty browser cache | 213 files, 366 KB | 62 files, 196 KB |
+| Admin: script files per page view | 21 | 6 |
+| Admin: first visit with an empty browser cache | 132 files | 26 files (same total size, about 465 KB) |
+| Admin: order grid, server time | 0.49 s | 0.33 s |
+| Fallbacks and step-backs across all shops | – | 0 once each shop was set up (see below) |
+
+What the logs cannot show is when a page became visible or usable for a real visitor: no real-user timing was collected. On that same shop the server time of uncached storefront pages rose by about 60 ms (0.90–0.93 s → 0.98 s) with the release that brought Rustpack. That release changed other modules too, Rustpack's own check per page measures 0.25–0.5 ms, and the cause is not found.
+
+Three things came up only on real shops:
+
+| What happened | Cause | Answer |
+|---|---|---|
+| Home and content pages served without bundles (step-back) | An extension that defers scripts moved Rustpack's inline tag below RequireJS, and on some pages copied it | One line in that extension's ignore list; see "Extensions that move scripts" in the README. The step-back did its job: pages stayed correct |
+| Admin bundles failed on a shop | A script that RequireJS did not load called `define()` without a name | Fixed in 0.10.2: the fallback gives such a definition its own module |
+| Rustpack did nothing after a deploy | The shop's cached event configuration was older than the deploy, so the new observers never ran | A cache matter outside the module: clean the compiled configuration cache as part of the deploy |
+
+## Developer mode
+
+Bundles were first built for production mode only. In developer and default mode Magento serves source files through links, and they change between requests.
+
+| Idea | Result | Kept? |
+|---|---|---|
+| Bundles in developer mode, checked against their source files | Works: a changed source file means the page loads without that bundle until the next build | **Yes** (0.10.0) |
+| Check every bundle's own source list on each request | The admin dashboard took 2.5 s longer on the server | No |
+| One deduplicated source list per theme and language, checked once per request | Removes most of that cost; the cost is server time, the page in the browser is not slower | **Yes** (0.10.1) |
+| Bundles on pages that the full page cache stores, in developer mode | A cached page would keep pointing at bundles that no longer match | No: those pages get no bundles in developer mode |
+
+Production output is byte-identical to the release before developer mode (2,124 files compared).
+
 ## Learning from real use (profile-guided bundles)
 
 Compilers get faster code by watching how a program really runs and feeding that into the next build: profile-guided optimisation. We tried the same for bundles.
@@ -181,9 +219,12 @@ No head-to-head speed test against MagePack or Baler was run; the comparison is 
 
 ## Open questions
 
-- A real ARM server, Firefox and Safari: not measured yet.
+- An ARM server runs it in production, but speed was not measured there. Firefox and Safari: not measured yet.
 - A shop with a Hyvä storefront: detection tested on a stand-in theme only.
 - Checkout payment and shipping steps: not measured.
-- Proof of stepping back on real one-page-checkout and speed extensions.
+- Stepping back is proven on real shops with a script-deferring extension; not yet with a one-page-checkout extension.
 - A late shared admin bundle (over 30 s) can still leave script errors on product edit.
-- Ideas for after scripts: one stylesheet per page type, and fonts that do not make the page jump.
+- Real-user timing (when the page is visible and usable for real visitors) before and after: not collected.
+- The 60 ms rise in uncached server time on one production shop: cause not found.
+- Developer mode: the remaining server cost per request has not been re-measured after 0.10.1.
+- Ideas for after scripts: fonts that do not make the page jump. One stylesheet per page type was measured and dropped.
